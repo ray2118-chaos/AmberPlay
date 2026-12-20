@@ -1,0 +1,85 @@
+# ===========================================================================
+# Build & Binary Directories
+# ===========================================================================
+build/
+build*/
+debug-build/
+sibs-build/
+tests/sibs-build/
+x64/
+Debug/
+Release/
+
+# ===========================================================================
+# Visual Studio & IDEs
+# ===========================================================================
+.vs/
+.vscode/
+.clangd/
+.cache/
+*.user
+*.suo
+*.sln.docstates
+*.vcxproj.user
+
+# ===========================================================================
+# Compiled Binaries & Intermediate Objects
+# ===========================================================================
+*.exe
+*.dll
+*.obj
+*.lib
+*.pdb
+*.exp
+*.ilk
+*.idb
+*.o
+*.a
+gpu-screen-recorder
+gsr-kms-server
+
+# ===========================================================================
+# External Bundled Binaries & Dependencies
+# ===========================================================================
+external/ffmpeg/
+
+# ===========================================================================
+# CMake & Compilation Database
+# ===========================================================================
+compile_commands.json
+tests/compile_commands.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+
+# ===========================================================================
+# Wayland Protocol (Linux legacy)
+# ===========================================================================
+**/xdg-output-unstable-v1-client-protocol.h
+**/xdg-output-unstable-v1-protocol.c
+
+# ===========================================================================
+# Media Recordings & Screenshots
+# ===========================================================================
+*.mp4
+*.flv
+*.mkv
+*.mov
+*.webm
+*.ts
+*.jpg
+*.jpeg
+*.png
+!imgui-overlay-win32-dx11/imgui-overlay/assets/icons/*.png
+
+# ===========================================================================
+# Logs, Temp Files & Local User Settings
+# ===========================================================================
+*.log
+*.tmp
+out.txt
+imgui.ini
+overlay_prefs.json
+Thumbs.db
+Desktop.ini
+.DS_Store
