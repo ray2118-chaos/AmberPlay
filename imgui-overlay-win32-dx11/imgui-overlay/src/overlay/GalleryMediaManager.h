@@ -84,6 +84,8 @@ private:
     std::chrono::steady_clock::time_point m_lastClock;
     double m_audioClockBaseSec = 0.0;
     uint64_t m_audioSamplesQueued = 0;
+    uint32_t m_lastWaveSample = 0;
+    int m_staleWaveTicks = 0;
     bool m_usingAudioClock = false;
 
     // FFmpeg & Win32 internal states
@@ -96,6 +98,7 @@ private:
     void* m_pkt = nullptr;
     int   m_videoStreamIdx = -1;
     double m_videoTimeBase = 0.0;
+    double m_videoStartPtsSec = 0.0;
     double m_nextVideoPts = 0.0;
     bool   m_hasBufferedVideoFrame = false;
     std::vector<uint8_t> m_rgbBuffer;

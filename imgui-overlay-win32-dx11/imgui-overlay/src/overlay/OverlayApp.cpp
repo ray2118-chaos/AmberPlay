@@ -345,6 +345,24 @@ void OverlayApp::LoadConfig()
 
     pal = MakePalette(theme);
 
+    // Migrate old default Videos\Captures path to Videos\AmberPlay (custom paths untouched)
+    if (videoPath[0] != '\0')
+    {
+        std::string vp(videoPath);
+        while (vp.size() > 1 && (vp.back() == '\\' || vp.back() == '/')) vp.pop_back();
+        const std::string oldWin = "\\Videos\\Captures";
+        const std::string oldPos = "/Videos/Captures";
+        auto endsWithCi = [](const std::string& s, const std::string& suffix) {
+            if (s.size() < suffix.size()) return false;
+            return _stricmp(s.c_str() + (s.size() - suffix.size()), suffix.c_str()) == 0;
+        };
+        if (endsWithCi(vp, oldWin) || endsWithCi(vp, oldPos))
+        {
+            vp.replace(vp.size() - 8, 8, "AmberPlay"); // replace "Captures" with "AmberPlay"
+            snprintf(videoPath, sizeof(videoPath), "%s", vp.c_str());
+        }
+    }
+
     // Ensure at least 1 audio track exists (default: System Audio)
     if (audioTracks.empty())
     {
@@ -384,8 +402,8 @@ void OverlayApp::Init(float uiScale, IOverlayHost* h, const char* fontDir)
     st.Colors[ImGuiCol_ScrollbarGrabHovered] = ToVec4(pal.ScrollThumbHover);
     st.Colors[ImGuiCol_ScrollbarGrabActive]  = ToVec4(pal.ScrollThumbHover);
 
-    InitDefaultPaths();
     LoadConfig();
+    InitDefaultPaths();
     SaveConfig();
     ScanGalleryDirectory();
 }

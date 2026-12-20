@@ -545,6 +545,7 @@ void InOverlayVideoPlayer::InitAudioDevice()
     if (waveOutOpen(&hWave, WAVE_MAPPER, &wfx, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR)
     {
         m_hWaveOut = hWave;
+        waveOutPause(hWave);
         SetVolume(m_volume, m_isMuted);
     }
 }
@@ -568,6 +569,8 @@ void InOverlayVideoPlayer::CloseAudioDevice()
         m_hWaveOut = nullptr;
     }
     m_audioSamplesQueued = 0;
+    m_lastWaveSample = 0;
+    m_staleWaveTicks = 0;
     m_usingAudioClock = false;
 }
 
@@ -701,19 +704,31 @@ void InOverlayVideoPlayer::FlushMixedAudio(bool forceAll)
 
 double InOverlayVideoPlayer::QueryPlaybackClock()
 {
+    auto now = std::chrono::steady_clock::now();
+    double dt = std::chrono::duration<double>(now - m_lastClock).count();
+    m_lastClock = now;
+    if (dt < 0.0) dt = 0.0;
+    if (dt > 0.08) dt = 0.08;
+
     if (m_hWaveOut && m_usingAudioClock && m_audioSamplesQueued > 0)
     {
         MMTIME mmt{};
         mmt.wType = TIME_SAMPLES;
         if (waveOutGetPosition((HWAVEOUT)m_hWaveOut, &mmt, sizeof(mmt)) == MMSYSERR_NOERROR && mmt.wType == TIME_SAMPLES)
         {
-            return m_audioClockBaseSec + (double)mmt.u.sample / 48000.0;
+            if (mmt.u.sample != m_lastWaveSample)
+            {
+                m_lastWaveSample = mmt.u.sample;
+                m_staleWaveTicks = 0;
+                double waveTime = m_audioClockBaseSec + (double)mmt.u.sample / 48000.0;
+                return std::max(0.0, waveTime);
+            }
+            // If waveOut hasn't started ticking yet (or stalled right after Play/Seek), keep advancing smoothly with steady_clock
+            m_staleWaveTicks++;
+            if (m_staleWaveTicks < 4)
+                return m_currentTime;
         }
     }
-    auto now = std::chrono::steady_clock::now();
-    double dt = std::chrono::duration<double>(now - m_lastClock).count();
-    m_lastClock = now;
-    if (dt > 0.08) dt = 0.08;
     return m_currentTime + dt;
 }
 
@@ -791,9 +806,17 @@ bool InOverlayVideoPlayer::Open(const std::string& filePath, ID3D11Device* devic
     if (!codec) { Close(); return false; }
 
     AVCodecContext* codecCtx = avcodec_alloc_context3(codec);
-    if (!codecCtx || avcodec_parameters_to_context(codecCtx, codecPar) < 0 || avcodec_open2(codecCtx, codec, nullptr) < 0)
+    if (!codecCtx || avcodec_parameters_to_context(codecCtx, codecPar) < 0)
     {
         if (codecCtx) avcodec_free_context(&codecCtx);
+        Close();
+        return false;
+    }
+    codecCtx->thread_count = 0; // auto multi-threaded decode for smooth playback & fast seeking
+    codecCtx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    if (avcodec_open2(codecCtx, codec, nullptr) < 0)
+    {
+        avcodec_free_context(&codecCtx);
         Close();
         return false;
     }
@@ -804,6 +827,9 @@ bool InOverlayVideoPlayer::Open(const std::string& filePath, ID3D11Device* devic
     if (m_width <= 0 || m_height <= 0) { Close(); return false; }
 
     m_videoTimeBase = av_q2d(fmtCtx->streams[m_videoStreamIdx]->time_base);
+    m_videoStartPtsSec = (fmtCtx->streams[m_videoStreamIdx]->start_time != AV_NOPTS_VALUE)
+                             ? (double)fmtCtx->streams[m_videoStreamIdx]->start_time * m_videoTimeBase
+                             : 0.0;
     if (fmtCtx->duration > 0)
         m_duration = (double)fmtCtx->duration / (double)AV_TIME_BASE;
     else if (fmtCtx->streams[m_videoStreamIdx]->duration > 0)
@@ -898,6 +924,10 @@ bool InOverlayVideoPlayer::Open(const std::string& filePath, ID3D11Device* devic
     m_isPlaying = false;
     m_currentTime = 0.0;
     m_audioClockBaseSec = 0.0;
+    m_audioSamplesQueued = 0;
+    m_lastWaveSample = 0;
+    m_staleWaveTicks = 0;
+    m_usingAudioClock = false;
     m_hasBufferedVideoFrame = false;
     m_nextVideoPts = 0.0;
     m_lastClock = std::chrono::steady_clock::now();
@@ -914,6 +944,7 @@ void InOverlayVideoPlayer::Play()
         Seek(0.0);
     }
     m_isPlaying = true;
+    m_staleWaveTicks = 0;
     m_lastClock = std::chrono::steady_clock::now();
     if (m_hWaveOut) waveOutRestart((HWAVEOUT)m_hWaveOut);
 }
@@ -937,13 +968,20 @@ void InOverlayVideoPlayer::Seek(double targetSec)
     m_currentTime = std::clamp(targetSec, 0.0, m_duration);
     m_audioClockBaseSec = m_currentTime;
     m_audioSamplesQueued = 0;
+    m_lastWaveSample = 0;
+    m_staleWaveTicks = 0;
     m_usingAudioClock = false;
 
     AVFormatContext* fmtCtx = (AVFormatContext*)m_fmtCtx;
     AVCodecContext* codecCtx = (AVCodecContext*)m_codecCtx;
+    AVFrame* frame = (AVFrame*)m_frame;
+    AVFrame* rgbFrame = (AVFrame*)m_rgbFrame;
+    AVPacket* pkt = (AVPacket*)m_pkt;
+    SwsContext* sws = (SwsContext*)m_swsCtx;
 
-    int64_t targetTs = (int64_t)(m_currentTime / m_videoTimeBase);
-    av_seek_frame(fmtCtx, m_videoStreamIdx, targetTs, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY);
+    // Seek cleanly to the preceding keyframe (no AVSEEK_FLAG_ANY — avoids 1-2s stalls & corrupt frames)
+    int64_t targetTs = (int64_t)((m_currentTime + m_videoStartPtsSec) / m_videoTimeBase);
+    av_seek_frame(fmtCtx, m_videoStreamIdx, targetTs, AVSEEK_FLAG_BACKWARD);
     avcodec_flush_buffers(codecCtx);
 
     for (auto& tr : m_audioTracks)
@@ -967,15 +1005,59 @@ void InOverlayVideoPlayer::Seek(double targetSec)
 
     m_hasBufferedVideoFrame = false;
     m_nextVideoPts = m_currentTime;
+
+    // Fast-forward decode silently (no sws_scale / GPU upload) until reaching targetSec
+    bool gotFrame = false;
+    double targetTol = m_currentTime - 0.04;
+    for (int step = 0; step < 300; ++step)
+    {
+        int ret = avcodec_receive_frame(codecCtx, frame);
+        if (ret == 0)
+        {
+            gotFrame = true;
+            double fPts = (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+                              ? (double)frame->best_effort_timestamp * m_videoTimeBase - m_videoStartPtsSec
+                              : m_currentTime;
+            if (fPts >= targetTol)
+                break;
+            continue;
+        }
+        else if (ret == AVERROR(EAGAIN))
+        {
+            if (av_read_frame(fmtCtx, pkt) >= 0)
+            {
+                if (pkt->stream_index == m_videoStreamIdx)
+                    avcodec_send_packet(codecCtx, pkt);
+                av_packet_unref(pkt);
+            }
+            else break;
+        }
+        else break;
+    }
+
+    if (gotFrame && sws && m_texture && m_context)
+    {
+        sws_scale(sws, frame->data, frame->linesize, 0, m_height,
+                  rgbFrame->data, rgbFrame->linesize);
+
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(m_context->Map(m_texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+        {
+            uint8_t* dst = (uint8_t*)mapped.pData;
+            uint8_t* src = rgbFrame->data[0];
+            int rowBytes = m_width * 4;
+            for (int y = 0; y < m_height; ++y)
+                memcpy(dst + (size_t)y * mapped.RowPitch, src + (size_t)y * rgbFrame->linesize[0], rowBytes);
+            m_context->Unmap(m_texture, 0);
+        }
+    }
+
     m_lastClock = std::chrono::steady_clock::now();
-
-    DecodeNextFrame();
-
-    if (!m_isPlaying && m_hWaveOut)
+    if (m_hWaveOut)
     {
         HWAVEOUT hWave = (HWAVEOUT)m_hWaveOut;
-        waveOutReset(hWave);
-        waveOutPause(hWave);
+        if (m_isPlaying) waveOutRestart(hWave);
+        else             waveOutPause(hWave);
     }
 }
 
@@ -1048,7 +1130,7 @@ void InOverlayVideoPlayer::Update()
     AVFrame* rgbFrame = (AVFrame*)m_rgbFrame;
 
     int packetReads = 0;
-    while (packetReads < 32)
+    while (packetReads < 96)
     {
         if (m_hasBufferedVideoFrame && m_currentTime >= m_nextVideoPts)
         {
@@ -1078,7 +1160,7 @@ void InOverlayVideoPlayer::Update()
             {
                 m_hasBufferedVideoFrame = true;
                 if (bufferedFrame->best_effort_timestamp != AV_NOPTS_VALUE)
-                    m_nextVideoPts = (double)bufferedFrame->best_effort_timestamp * m_videoTimeBase;
+                    m_nextVideoPts = std::max(0.0, (double)bufferedFrame->best_effort_timestamp * m_videoTimeBase - m_videoStartPtsSec);
                 else
                     m_nextVideoPts = m_currentTime + (1.0 / 60.0);
 

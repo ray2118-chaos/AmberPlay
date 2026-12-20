@@ -6,7 +6,7 @@
 
 #define MyAppName      "AmberPlay"
 #define MyAppVersion   "1.0.0"
-#define MyAppPublisher "AmberPlay"
+#define MyAppPublisher "reyansh"
 #define MyAppExeName   "AmberPlay.exe"
 #define ReleaseDir     "..\build\imgui-overlay-win32-dx11\imgui-overlay\Release"
 #define IconPath       "..\imgui-overlay-win32-dx11\imgui-overlay\assets\icons\amberplay.ico"
@@ -14,6 +14,7 @@
 [Setup]
 AppId={{B7F3C91E-42A1-4E9B-8C7D-9F1A2B3C4D5E}
 AppName={#MyAppName}
+AppVerName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
@@ -50,7 +51,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Registry]
 ; Optional "Start with Windows" entry (matches the in-app General setting toggle)
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: startup
 ; Ensure uninstall removes the Run key even if the user enabled it from inside the app
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#MyAppName}"; Flags: uninsdeletevalue
 

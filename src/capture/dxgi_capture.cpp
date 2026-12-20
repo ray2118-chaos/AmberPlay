@@ -717,8 +717,9 @@ CaptureStatus DxgiCapture::AcquireFrame(uint32_t timeoutMs) {
     }
 
     // 3. Update Video Surfaces
+    // Only accept desktopResource when LastPresentTime > 0 (zero means no desktop image update — copying it yields black zeros).
     bool gotDesktopImage = false;
-    if (desktopResource) {
+    if (desktopResource && frameInfo.LastPresentTime.QuadPart > 0) {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> desktopTex;
         if (SUCCEEDED(desktopResource.As(&desktopTex)) && m_desktopTexture) {
             D3D11_TEXTURE2D_DESC srcDesc{};
@@ -931,14 +932,15 @@ bool DxgiCapture::CaptureScreenToFile(const char* filepath, bool captureCursor,
         dxgi.SetCaptureCursor(captureCursor);
         if (dxgi.Init(-1)) {
             bool gotFrame = false;
-            for (int attempt = 0; attempt < 5; ++attempt) {
-                CaptureStatus st = dxgi.AcquireFrame(50);
-                if (st == CaptureStatus::Ok && dxgi.GetTexture()) {
+            for (int attempt = 0; attempt < 15; ++attempt) {
+                CaptureStatus st = dxgi.AcquireFrame(40);
+                if (st == CaptureStatus::Ok && dxgi.HasDesktopFrame() && dxgi.GetTexture()) {
                     gotFrame = true;
                     break;
                 }
             }
             if (gotFrame && dxgi.GetTexture()) {
+                dxgi.GetContext()->Flush();
                 D3D11_TEXTURE2D_DESC fd{};
                 dxgi.GetTexture()->GetDesc(&fd);
                 fd.BindFlags = 0;
@@ -1036,7 +1038,13 @@ bool DxgiCapture::CaptureScreenToFile(const char* filepath, bool captureCursor,
     }
     HGDIOBJ hOld = SelectObject(hdcMem, hbm);
 
-    BitBlt(hdcMem, 0, 0, finalW, finalH, hdcScreen, srcX, srcY, SRCCOPY | CAPTUREBLT);
+    if (!BitBlt(hdcMem, 0, 0, finalW, finalH, hdcScreen, srcX, srcY, SRCCOPY)) {
+        SelectObject(hdcMem, hOld);
+        DeleteObject(hbm);
+        DeleteDC(hdcMem);
+        ReleaseDC(nullptr, hdcScreen);
+        return false;
+    }
 
     // Draw mouse cursor if in bounds
     if (captureCursor) {

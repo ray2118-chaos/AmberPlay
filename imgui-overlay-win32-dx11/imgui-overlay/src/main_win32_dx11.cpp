@@ -698,19 +698,22 @@ public:
 
         if (!ok)
         {
-            // If excludeOverlay is requested, temporarily hide overlay window during capture
+            // Only hide the overlay manually if WDA_EXCLUDEFROMCAPTURE is not already active
+            DWORD curAffinity = 0;
+            bool affinityActive = g_hWnd && GetWindowDisplayAffinity(g_hWnd, &curAffinity) && curAffinity == 0x00000011;
             bool wasVisible = g_hWnd && IsWindowVisible(g_hWnd);
-            if (wasVisible && excludeOverlay && g_hWnd)
+            bool hidForShot = (wasVisible && excludeOverlay && !affinityActive && g_hWnd);
+            if (hidForShot)
             {
                 ShowWindow(g_hWnd, SW_HIDE);
-                Sleep(25);
+                Sleep(60);
             }
 
             ok = gsr::DxgiCapture::CaptureScreenToFile(fullPathUtf8.c_str(), captureCursor,
                                                        cropX, cropY, cropW, cropH,
                                                        fmt, quality, copyToClip);
 
-            if (wasVisible && excludeOverlay && g_hWnd)
+            if (hidForShot)
             {
                 ShowWindow(g_hWnd, SW_SHOW);
                 if (app && app->overlayVisible) SetForegroundWindow(g_hWnd);
@@ -762,7 +765,7 @@ public:
                     wchar_t exePath[MAX_PATH] = {};
                     if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0)
                     {
-                        std::wstring quoted = std::wstring(L"\"") + exePath + L"\"";
+                        std::wstring quoted = std::wstring(L"\"") + exePath + L"\" --minimized";
                         RegSetValueExW(hKey, L"AmberPlay", 0, REG_SZ, (const BYTE*)quoted.c_str(),
                                        (DWORD)((quoted.size() + 1) * sizeof(wchar_t)));
                     }
@@ -1727,8 +1730,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     MakeDpiAware();
 
-    // optional --scale=N.N / --no-scale override
+    // optional --scale=N.N / --no-scale / --minimized override
     float forceScale = 0.0f;
+    bool startMinimized = false;
     {
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), nullptr);
         if (argv)
@@ -1739,6 +1743,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
             {
                 std::wstring a = argv[i];
                 if (a == L"--no-scale") forceScale = 1.0f;
+                else if (a == L"--minimized") startMinimized = true;
                 else if (a.rfind(L"--scale=", 0) == 0)
                     forceScale = (float)_wtof(a.c_str() + 9);
             }
@@ -1847,7 +1852,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
     }
 
     // launch fullscreen (transparent borderless overlay over the monitor)
+    if (startMinimized)
+        app.overlayVisible = false;
     ApplyFullscreen(hwnd, true);
+    if (startMinimized)
+        SetOverlayInteractivity(hwnd, false);
 
     // main loop
     bool done = false;
