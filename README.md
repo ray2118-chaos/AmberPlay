@@ -8,7 +8,7 @@ A lightweight Windows screen recorder, instant-replay buffer, screenshot tool, a
 - **Containers & Audio**: `MP4`, `MKV`, `MOV`, `WebM`, `MPEG-TS`; up to **6 separate audio tracks** (System Audio, Microphones, and per-app Windows Process Loopback) in `AAC`, `Opus`, `FLAC`, `MP3`, or `PCM`
 - **Instant Replay & Auto-Segment**: RAM replay buffer with configurable length (1–20 min) and time/size auto-segmentation
 - **Screenshots & Gallery**: Fullscreen or interactive region sniper (`PNG`, `JPG`, `BMP`, clipboard copy) with a built-in media player
-- **Overlay & Tray**: Customizable HUD (`12–56 px`), live webcam PiP, global hotkeys & Push-to-Talk (`Mouse3/4/5` supported), and dark system tray menu
+- **Overlay & Tray**: Customizable HUD, live webcam PiP, global hotkeys & Push-to-Talk and system tray menu
 
 ## Build (Windows)
 1. Run `setup_ffmpeg.bat` to download FFmpeg shared dev libraries into `external/ffmpeg/`.
