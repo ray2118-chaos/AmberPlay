@@ -273,7 +273,56 @@ public:
         }
     }
 
+    void SetPreferredAdapterVendor(int vendorMode) {
+        m_preferredVendor = vendorMode;
+    }
+
 private:
+    static Microsoft::WRL::ComPtr<IDXGIAdapter1> SelectPreferredAdapter(int vendorMode) {
+        Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) return nullptr;
+
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> best;
+        int bestScore = -1;
+        SIZE_T bestVram = 0;
+
+        for (UINT i = 0; ; ++i) {
+            Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+            if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if (FAILED(adapter->GetDesc1(&desc))) continue;
+            if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
+
+            std::wstring name = desc.Description;
+            bool isNvidia = (name.find(L"NVIDIA") != std::wstring::npos || name.find(L"GeForce") != std::wstring::npos);
+            bool isAmd    = (name.find(L"AMD") != std::wstring::npos || name.find(L"Radeon") != std::wstring::npos);
+            bool isIntel  = (name.find(L"Intel") != std::wstring::npos || name.find(L"Arc") != std::wstring::npos);
+
+            int score = 0;
+            if (vendorMode == 2) { // NVIDIA preferred
+                score = isNvidia ? 100 : 10;
+            } else if (vendorMode == 1) { // AMD preferred
+                score = isAmd ? 100 : 10;
+            } else if (vendorMode == 3) { // Intel preferred
+                score = isIntel ? 100 : 10;
+            } else { // Auto: prefer discrete GPU (NVIDIA > largest-VRAM GPU) so muxless laptops use NVENC!
+                if (isNvidia) score = 100;
+                else if (isAmd && desc.DedicatedVideoMemory >= (2ULL * 1024 * 1024 * 1024)) score = 90;
+                else if (isIntel && desc.DedicatedVideoMemory >= (2ULL * 1024 * 1024 * 1024)) score = 85;
+                else if (isAmd) score = 40;
+                else if (isIntel) score = 30;
+                else score = 20;
+            }
+
+            if (score > bestScore || (score == bestScore && desc.DedicatedVideoMemory > bestVram)) {
+                bestScore = score;
+                bestVram = desc.DedicatedVideoMemory;
+                best = adapter;
+            }
+        }
+        return best;
+    }
+
     bool SetupD3D11(ID3D11Device* device, ID3D11DeviceContext* context) {
         if (device && context) {
             m_device = device;
@@ -282,9 +331,23 @@ private:
             D3D_FEATURE_LEVEL featureLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
             D3D_FEATURE_LEVEL featureLevel;
             UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-            HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-                                           featureLevels, 2, D3D11_SDK_VERSION,
-                                           &m_device, &featureLevel, &m_context);
+
+            Microsoft::WRL::ComPtr<IDXGIAdapter1> chosenAdapter = SelectPreferredAdapter(m_preferredVendor);
+            HRESULT hr = E_FAIL;
+            if (chosenAdapter) {
+                DXGI_ADAPTER_DESC1 desc{};
+                chosenAdapter->GetDesc1(&desc);
+                std::wcout << L"[WgcCapture] Using D3D11 adapter: " << desc.Description
+                           << L" (" << (desc.DedicatedVideoMemory / (1024 * 1024)) << L" MB VRAM)" << std::endl;
+                hr = D3D11CreateDevice(chosenAdapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags,
+                                       featureLevels, 2, D3D11_SDK_VERSION,
+                                       &m_device, &featureLevel, &m_context);
+            }
+            if (FAILED(hr)) {
+                hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+                                       featureLevels, 2, D3D11_SDK_VERSION,
+                                       &m_device, &featureLevel, &m_context);
+            }
             if (FAILED(hr)) {
                 std::cerr << "[-] [WgcCapture] D3D11CreateDevice failed." << std::endl;
                 return false;
@@ -405,7 +468,8 @@ private:
     int m_poolHeight = 0;
     bool m_isCapturing = false;
     bool m_captureCursor = true;
-    bool m_borderRequired = false; // Disable yellow border by default!
+    bool m_borderRequired = false;
+    int m_preferredVendor = 0; // 0 = Auto (prefer dGPU), 1 = AMD, 2 = NVIDIA, 3 = Intel // Disable yellow border by default!
 
     Microsoft::WRL::ComPtr<ID3D11Device> m_device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
@@ -565,6 +629,10 @@ void WgcCapture::SetCaptureCursor(bool capture) {
 
 void WgcCapture::SetBorderRequired(bool required) {
     m_impl->SetBorderRequired(required);
+}
+
+void WgcCapture::SetPreferredAdapterVendor(int vendorMode) {
+    m_impl->SetPreferredAdapterVendor(vendorMode);
 }
 
 bool WgcCapture::SaveFrameToPng(const char* filepath) {

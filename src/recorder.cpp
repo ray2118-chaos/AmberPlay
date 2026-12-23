@@ -37,6 +37,28 @@ static int AudioBitrateForCodec(AudioCodec codec) {
     }
 }
 
+static HMONITOR ResolveMonitorHandle(int monitorIndex) {
+    if (monitorIndex >= 0) {
+        auto displays = DxgiCapture::EnumerateDisplays();
+        if (monitorIndex < (int)displays.size()) {
+            std::wstring targetName = displays[monitorIndex].deviceName;
+            struct SearchCtx { std::wstring name; HMONITOR found = nullptr; } ctx{ targetName, nullptr };
+            EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR hMon, HDC, LPRECT, LPARAM lp) -> BOOL {
+                auto* c = reinterpret_cast<SearchCtx*>(lp);
+                MONITORINFOEXW mi{};
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(hMon, &mi) && _wcsicmp(mi.szDevice, c->name.c_str()) == 0) {
+                    c->found = hMon;
+                    return FALSE;
+                }
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&ctx));
+            if (ctx.found) return ctx.found;
+        }
+    }
+    return MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+}
+
 static std::string GenerateDefaultFilename(const std::string& dir, ContainerFormat container) {
     std::string baseDir = dir;
     if (baseDir.empty()) {
@@ -132,8 +154,10 @@ bool Recorder::Start(const RecorderSettings& settings, const std::string& filena
     int capW = 0, capH = 0, capFps = 60;
 
     // 1. Initialize Screen or Window Capture
-    bool useWgc = (m_settings.source == CaptureSource::Window && m_settings.targetWindow != nullptr);
-    if (useWgc) {
+    bool useWgcWindow = (m_settings.source == CaptureSource::Window && m_settings.targetWindow != nullptr);
+    bool useWgcDisplay = (m_settings.source == CaptureSource::DisplayWgc);
+    if (useWgcWindow) {
+        m_wgcCapture.SetPreferredAdapterVendor((int)m_settings.backend);
         m_wgcCapture.SetBorderRequired(false);
         m_wgcCapture.SetCaptureCursor(m_settings.captureCursor);
         if (!m_wgcCapture.InitForWindow(m_settings.targetWindow)) {
@@ -146,13 +170,39 @@ bool Recorder::Start(const RecorderSettings& settings, const std::string& filena
         capW = m_wgcCapture.GetWidth();
         capH = m_wgcCapture.GetHeight();
         capFps = m_settings.fps > 0 ? m_settings.fps : 60;
+    } else if (useWgcDisplay) {
+        m_wgcCapture.SetPreferredAdapterVendor((int)m_settings.backend);
+        m_wgcCapture.SetBorderRequired(false);
+        m_wgcCapture.SetCaptureCursor(m_settings.captureCursor);
+        HMONITOR hMon = ResolveMonitorHandle(m_settings.monitorIndex);
+        if (!m_wgcCapture.InitForMonitor(hMon)) {
+            std::cout << "[Recorder] Note: WGC Display unavailable; falling back to DXGI Desktop Duplication..." << std::endl;
+            if (!m_capture.Init(m_settings.monitorIndex)) {
+                m_lastError = "Display capture failed: WGC and DXGI fallback (" + m_capture.GetInitError() + ")";
+                std::cerr << "[-] [Recorder] " << m_lastError << std::endl;
+                return false;
+            }
+            m_capture.SetCaptureCursor(m_settings.captureCursor);
+            dev = m_capture.GetDevice();
+            ctx = m_capture.GetContext();
+            capW = m_capture.GetWidth();
+            capH = m_capture.GetHeight();
+            capFps = m_settings.fps > 0 ? m_settings.fps : m_capture.GetRefreshRate();
+        } else {
+            dev = m_wgcCapture.GetDevice();
+            ctx = m_wgcCapture.GetContext();
+            capW = m_wgcCapture.GetWidth();
+            capH = m_wgcCapture.GetHeight();
+            capFps = m_settings.fps > 0 ? m_settings.fps : 60;
+        }
     } else {
         if (!m_capture.Init(m_settings.monitorIndex)) {
             std::cout << "[Recorder] Note: DXGI Desktop Duplication unavailable (" << m_capture.GetInitError()
                       << "). Falling back to Windows.Graphics.Capture Display engine..." << std::endl;
+            m_wgcCapture.SetPreferredAdapterVendor((int)m_settings.backend);
             m_wgcCapture.SetBorderRequired(false);
             m_wgcCapture.SetCaptureCursor(m_settings.captureCursor);
-            if (!m_wgcCapture.InitForMonitor(nullptr)) {
+            if (!m_wgcCapture.InitForMonitor(ResolveMonitorHandle(m_settings.monitorIndex))) {
                 m_lastError = "Display capture failed: DXGI (" + m_capture.GetInitError() + ") and WGC fallback";
                 std::cerr << "[-] [Recorder] " << m_lastError << std::endl;
                 return false;
@@ -510,8 +560,10 @@ bool Recorder::StartReplayBuffer(const RecorderSettings& settings, int replayBuf
     int capW = 0, capH = 0, capFps = 60;
 
     // 1. Initialize Screen or Window Capture
-    bool useWgc = (m_settings.source == CaptureSource::Window && m_settings.targetWindow != nullptr);
-    if (useWgc) {
+    bool useWgcWindow = (m_settings.source == CaptureSource::Window && m_settings.targetWindow != nullptr);
+    bool useWgcDisplay = (m_settings.source == CaptureSource::DisplayWgc);
+    if (useWgcWindow) {
+        m_wgcCapture.SetPreferredAdapterVendor((int)m_settings.backend);
         m_wgcCapture.SetBorderRequired(false);
         m_wgcCapture.SetCaptureCursor(m_settings.captureCursor);
         if (!m_wgcCapture.InitForWindow(m_settings.targetWindow)) {
@@ -524,13 +576,38 @@ bool Recorder::StartReplayBuffer(const RecorderSettings& settings, int replayBuf
         capW = m_wgcCapture.GetWidth();
         capH = m_wgcCapture.GetHeight();
         capFps = m_settings.fps > 0 ? m_settings.fps : 60;
+    } else if (useWgcDisplay) {
+        m_wgcCapture.SetPreferredAdapterVendor((int)m_settings.backend);
+        m_wgcCapture.SetBorderRequired(false);
+        m_wgcCapture.SetCaptureCursor(m_settings.captureCursor);
+        if (!m_wgcCapture.InitForMonitor(ResolveMonitorHandle(m_settings.monitorIndex))) {
+            std::cout << "[Recorder] Note: WGC Display unavailable for Replay Buffer; falling back to DXGI..." << std::endl;
+            if (!m_capture.Init(m_settings.monitorIndex)) {
+                m_lastError = "Display capture failed: WGC and DXGI fallback (" + m_capture.GetInitError() + ")";
+                std::cerr << "[-] [Recorder] " << m_lastError << std::endl;
+                return false;
+            }
+            m_capture.SetCaptureCursor(m_settings.captureCursor);
+            dev = m_capture.GetDevice();
+            ctx = m_capture.GetContext();
+            capW = m_capture.GetWidth();
+            capH = m_capture.GetHeight();
+            capFps = m_settings.fps > 0 ? m_settings.fps : m_capture.GetRefreshRate();
+        } else {
+            dev = m_wgcCapture.GetDevice();
+            ctx = m_wgcCapture.GetContext();
+            capW = m_wgcCapture.GetWidth();
+            capH = m_wgcCapture.GetHeight();
+            capFps = m_settings.fps > 0 ? m_settings.fps : 60;
+        }
     } else {
         if (!m_capture.Init(m_settings.monitorIndex)) {
             std::cout << "[Recorder] Note: DXGI Desktop Duplication unavailable (" << m_capture.GetInitError()
                       << "). Falling back to Windows.Graphics.Capture Display engine for Replay Buffer..." << std::endl;
+            m_wgcCapture.SetPreferredAdapterVendor((int)m_settings.backend);
             m_wgcCapture.SetBorderRequired(false);
             m_wgcCapture.SetCaptureCursor(m_settings.captureCursor);
-            if (!m_wgcCapture.InitForMonitor(nullptr)) {
+            if (!m_wgcCapture.InitForMonitor(ResolveMonitorHandle(m_settings.monitorIndex))) {
                 m_lastError = "Display capture failed: DXGI (" + m_capture.GetInitError() + ") and WGC fallback";
                 std::cerr << "[-] [Recorder] " << m_lastError << std::endl;
                 return false;

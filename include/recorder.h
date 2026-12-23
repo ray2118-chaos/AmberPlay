@@ -16,8 +16,9 @@
 namespace gsr {
 
 enum class CaptureSource {
-    Display, // DXGI Desktop Duplication (Entire Monitor)
-    Window   // Windows.Graphics.Capture (Specific HWND)
+    Display,    // DXGI Desktop Duplication (Entire Monitor, iGPU-bound)
+    Window,     // Windows.Graphics.Capture (Specific HWND, prefers dGPU/NVENC)
+    DisplayWgc  // Windows.Graphics.Capture (Entire Monitor, prefers dGPU/NVENC)
 };
 
 struct RecorderSettings {

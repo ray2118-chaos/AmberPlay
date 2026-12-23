@@ -9,7 +9,7 @@
 #include <vector>
 #include <cstdint>
 
-#define AMBERPLAY_VERSION "1.0.3"
+#define AMBERPLAY_VERSION "1.0.4"
 
 namespace ov {
 
@@ -19,7 +19,7 @@ enum class NotifIcon{ Record, Replay, Screenshot };
 enum class NotifPhase{ Idle, Entering, Visible, Exiting };
 enum class Quality  { Low, Medium, High, Custom };
 enum class SegmentMode { Off, Time, Size };
-enum class CaptureSourceType { Display = 0, Window = 1 };
+enum class CaptureSourceType { Display = 0, Window = 1, DisplayWgc = 2 };
 enum class RateControlMode   { VBR = 0, CBR = 1, CQP = 2 };
 enum class ContainerType     { MP4 = 0, MKV = 1, MOV = 2, WebM = 3, MPEGTS = 4 };
 enum class ColorRangeMode    { Limited = 0, Full = 1 };
@@ -78,6 +78,7 @@ struct VideoConfig
     const char*    resolution    = "1080p HD";     // select index 3
     int            resolutionIdx = 3;
     const char*    codec         = "HEVC";
+    int            encoderBackend = 0; // 0 = Auto (Prefer dGPU/NVENC), 1 = AMD AMF, 2 = NVIDIA NVENC, 3 = Intel QSV
     RateControlMode rateControl  = RateControlMode::VBR;
     int            cqpQp         = 23;
     ContainerType  containerType = ContainerType::MP4;

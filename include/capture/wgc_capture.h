@@ -58,6 +58,9 @@ public:
     // Feature toggles
     void SetCaptureCursor(bool capture);
     void SetBorderRequired(bool required);
+    // Preferred GPU vendor for self-created D3D11 device:
+    // 0 = Auto (prefer discrete GPU: NVIDIA > largest AMD > Intel), 1 = AMD, 2 = NVIDIA, 3 = Intel
+    void SetPreferredAdapterVendor(int vendorMode);
 
     // Save current frame to PNG for verification
     bool SaveFrameToPng(const char* filepath);

@@ -270,7 +270,11 @@ static gsr::RecorderSettings BuildRecorderSettings(const ov::OverlayApp* app)
         s.rateControl = gsr::RateControl::VBR;
     s.qp = (app->videoConfig.cqpQp > 0) ? app->videoConfig.cqpQp : 23;
 
-    if (app->videoConfig.captureSource == ov::CaptureSourceType::Window && app->videoConfig.targetWindowHwnd != 0)
+    if (app->videoConfig.captureSource == ov::CaptureSourceType::DisplayWgc)
+    {
+        s.source = gsr::CaptureSource::DisplayWgc;
+    }
+    else if (app->videoConfig.captureSource == ov::CaptureSourceType::Window && app->videoConfig.targetWindowHwnd != 0)
     {
         HWND targetHwnd = (HWND)app->videoConfig.targetWindowHwnd;
         if (IsWindow(targetHwnd))
@@ -280,7 +284,7 @@ static gsr::RecorderSettings BuildRecorderSettings(const ov::OverlayApp* app)
         }
         else
         {
-            s.source = gsr::CaptureSource::Display;
+            s.source = gsr::CaptureSource::DisplayWgc;
         }
     }
     else
@@ -298,7 +302,7 @@ static gsr::RecorderSettings BuildRecorderSettings(const ov::OverlayApp* app)
     default:                        s.container = gsr::ContainerFormat::MP4; break;
     }
     s.colorRange = (app->videoConfig.colorRange == ov::ColorRangeMode::Full) ? gsr::ColorRange::Full : gsr::ColorRange::Limited;
-    s.backend = gsr::EncoderBackend::Auto;
+    s.backend = (gsr::EncoderBackend)std::clamp(app->videoConfig.encoderBackend, 0, 3);
     s.captureCursor = app->generalPrefs.captureCursor;
 
     switch (app->audioCodec)
@@ -484,7 +488,8 @@ public:
             printf("[AmberPlay] Starting Live Hardware Recording...\n");
             gsr::RecorderSettings s = BuildRecorderSettings(app);
 
-            if (s.source == gsr::CaptureSource::Display && !app->generalPrefs.desktopCapture)
+            if ((s.source == gsr::CaptureSource::Display || s.source == gsr::CaptureSource::DisplayWgc) &&
+                !app->generalPrefs.desktopCapture)
             {
                 app->SetRecording(false, 0.0);
                 app->Notify("Desktop capture is disabled in General settings", ov::NotifIcon::Record);
@@ -531,7 +536,8 @@ public:
             printf("[AmberPlay] Starting Instant Replay Buffer (%d min)...\n", lengthMinutes);
             gsr::RecorderSettings s = BuildRecorderSettings(app);
 
-            if (s.source == gsr::CaptureSource::Display && !app->generalPrefs.desktopCapture)
+            if ((s.source == gsr::CaptureSource::Display || s.source == gsr::CaptureSource::DisplayWgc) &&
+                !app->generalPrefs.desktopCapture)
             {
                 app->SetInstantReplay(false);
                 app->Notify("Desktop capture is disabled in General settings", ov::NotifIcon::Replay);
@@ -1673,9 +1679,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
             g_settingsSnapshot = std::move(snap);
         }
 
-        // Compute lightweight idle render signature so hidden+idle state skips D3D11 Clear/ImGui/Present completely (0.0% GPU!)
+        // Compute lightweight hidden-render signature:
+        // Skip D3D11 Clear/ImGui/Present completely whenever the overlay is hidden and nothing visible changed —
+        // EVEN while actively recording or running Instant Replay (eliminates 144Hz hidden ImGui overhead during games!).
         static bool s_wasCompletelyIdle = false;
+        static bool s_wasHiddenSkip = false;
         static uint64_t s_lastIdleSig = 0;
+        static double s_lastTrayTipSec = 0.0;
+        bool isRecNow = host.recorder.IsRecording();
+        bool isPausedNow = isRecNow && host.recorder.IsPaused();
+        bool isReplayNow = host.recorder.IsReplayBufferActive();
+
         uint64_t idleSig = 14695981039346656037ULL;
         auto mix = [&](uint64_t v) { idleSig ^= v; idleSig *= 1099511628211ULL; };
         mix((uint64_t)app.hudConfig.enabled);
@@ -1691,25 +1705,56 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
         mix((uint64_t)app.pttActive);
         mix((uint64_t)app.systemSoundOnly);
         mix((uint64_t)app.theme);
+        mix((uint64_t)isRecNow);
+        mix((uint64_t)isPausedNow);
+        mix((uint64_t)isReplayNow);
         mix((uint64_t)g_Fullscreen);
 
-        bool completelyIdle = !app.overlayVisible && !app.regionSniperActive &&
-                              app.notif.phase == ov::NotifPhase::Idle &&
-                              !app.HasPendingWorkerItems() &&
-                              !app.cameraOn &&
-                              !host.recorder.IsRecording() &&
-                              !host.recorder.IsReplayBufferActive();
+        bool canSkipRender = !app.overlayVisible && !app.regionSniperActive &&
+                             app.notif.phase == ov::NotifPhase::Idle &&
+                             !app.HasPendingWorkerItems() &&
+                             !app.cameraOn;
+        bool completelyIdle = canSkipRender && !isRecNow && !isReplayNow;
 
-        if (completelyIdle && s_wasCompletelyIdle && idleSig == s_lastIdleSig)
+        if (canSkipRender && s_wasHiddenSkip && idleSig == s_lastIdleSig)
         {
-            // True 0-wakeup idle mode: sleep INFINITE if no Mouse3/4/5 shortcut is bound!
-            bool needMousePoll = false;
-            for (int i = 0; i < 7; ++i)
+            // Keep tray timer updated at most once per second while recording
+            if (isRecNow)
             {
-                if (i == 1) continue; // PTT only matters during recording/replay (where completelyIdle is false)
-                if (strstr(app.shortcuts[i].combo, "Mouse")) { needMousePoll = true; break; }
+                double nowTip = (double)GetTickCount64() / 1000.0;
+                if ((nowTip - s_lastTrayTipSec) >= 1.0)
+                {
+                    s_lastTrayTipSec = nowTip;
+                    double dur = host.recorder.GetDurationSeconds();
+                    app.SetRecordingTime(dur);
+                    int m = (int)(dur / 60.0);
+                    int s = (int)(dur) % 60;
+                    wchar_t tip[128];
+                    if (isPausedNow)
+                    {
+                        swprintf_s(tip, L"AmberPlay - Paused (%02d:%02d)", m, s);
+                        UpdateTrayState(hwnd, TrayState::Paused, tip);
+                    }
+                    else
+                    {
+                        swprintf_s(tip, L"AmberPlay - Recording (%02d:%02d)", m, s);
+                        UpdateTrayState(hwnd, TrayState::Recording, tip);
+                    }
+                }
             }
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, needMousePoll ? 100 : INFINITE, QS_ALLINPUT);
+
+            DWORD waitMs = 16; // responsive PTT/Mouse polling while recording/replaying
+            if (completelyIdle)
+            {
+                bool needMousePoll = false;
+                for (int i = 0; i < 7; ++i)
+                {
+                    if (i == 1) continue;
+                    if (strstr(app.shortcuts[i].combo, "Mouse")) { needMousePoll = true; break; }
+                }
+                waitMs = needMousePoll ? 100 : INFINITE;
+            }
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, waitMs, QS_ALLINPUT);
             continue;
         }
         s_lastIdleSig = idleSig;
@@ -1843,8 +1888,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clearColour);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-        // Strong idle power/RAM reduction:
-        // Present once when entering completelyIdle state, trim working set once, and then skip D3D11/Present completely until state changes.
+        // Strong idle/hidden power/FPS reduction:
+        // Present once when entering hidden state, trim working set once on full idle, and skip D3D11/Present while nothing changes.
         g_pSwapChain->Present(1, 0); // vsync
 
         if (completelyIdle)
@@ -1856,7 +1901,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
             }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
         }
+        else if (canSkipRender)
+        {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 16, QS_ALLINPUT);
+        }
         s_wasCompletelyIdle = completelyIdle;
+        s_wasHiddenSkip = canSkipRender;
     }
 
     UnregisterAppHotkeys(hwnd);

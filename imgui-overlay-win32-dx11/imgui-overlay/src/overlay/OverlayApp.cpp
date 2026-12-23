@@ -123,6 +123,7 @@ void OverlayApp::SaveConfig()
     fprintf(f, "preset=%d\n", (int)videoConfig.preset);
     fprintf(f, "resolutionIdx=%d\n", videoConfig.resolutionIdx);
     fprintf(f, "codec=%s\n", videoConfig.codec ? videoConfig.codec : "HEVC");
+    fprintf(f, "encoderBackend=%d\n", videoConfig.encoderBackend);
     fprintf(f, "fps=%d\n", videoConfig.fps);
     fprintf(f, "bitrateMbps=%d\n", videoConfig.bitrateMbps);
     fprintf(f, "replayLengthMins=%d\n", videoConfig.replayLengthMins);
@@ -262,7 +263,8 @@ void OverlayApp::LoadConfig()
             else if (strcmp(key, "segTimeUnit") == 0) videoConfig.segTimeUnit = std::clamp(atoi(val), 0, 2);
             else if (strcmp(key, "segSizeValue") == 0) videoConfig.segSizeValue = std::max(1, atoi(val));
             else if (strcmp(key, "segSizeUnit") == 0) videoConfig.segSizeUnit = std::clamp(atoi(val), 0, 1);
-            else if (strcmp(key, "captureSource") == 0) videoConfig.captureSource = (CaptureSourceType)std::clamp(atoi(val), 0, 1);
+            else if (strcmp(key, "captureSource") == 0) videoConfig.captureSource = (CaptureSourceType)std::clamp(atoi(val), 0, 2);
+            else if (strcmp(key, "encoderBackend") == 0) videoConfig.encoderBackend = std::clamp(atoi(val), 0, 3);
             else if (strcmp(key, "monitorIndex") == 0) videoConfig.monitorIndex = std::clamp(atoi(val), -1, 16);
             else if (strcmp(key, "targetWindowName") == 0 && val[0] != '\0') snprintf(videoConfig.targetWindowName, sizeof(videoConfig.targetWindowName), "%s", val);
             else if (strcmp(key, "rateControl") == 0) videoConfig.rateControl = (RateControlMode)std::clamp(atoi(val), 0, 2);

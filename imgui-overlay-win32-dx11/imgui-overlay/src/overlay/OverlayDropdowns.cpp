@@ -153,9 +153,16 @@ void OverlayApp::RenderSelectPopups(ImVec2 ws)
     static const SelectOption fpsOpts[4]    = { { "30 FPS", 30 }, { "60 FPS", 60 }, { "120 FPS", 120 }, { "144 FPS", 144 } };
     static const SelectOption timeUnitOpts[3] = { { "hrs", 0 }, { "min", 1 }, { "sec", 2 } };
     static const SelectOption sizeUnitOpts[2] = { { "MB", 0 }, { "GB", 1 } };
-    static const SelectOption capSourceOpts[2] = {
-        { "Entire Monitor (DXGI Desktop)", 0 },
+    static const SelectOption capSourceOpts[3] = {
+        { "Entire Monitor (WGC - Best FPS / dGPU)", 2 },
+        { "Entire Monitor (DXGI - Win10 no border)", 0 },
         { "Specific Window (WGC Game/App)", 1 }
+    };
+    static const SelectOption encoderOpts[4] = {
+        { "Auto (Prefer dGPU / NVENC)", 0 },
+        { "AMD AMF (Radeon)", 1 },
+        { "NVIDIA NVENC (GeForce)", 2 },
+        { "Intel Quick Sync (QSV)", 3 }
     };
     static const SelectOption rateControlOpts[3] = {
         { "VBR (Variable Bitrate)", 0 },
@@ -228,7 +235,8 @@ void OverlayApp::RenderSelectPopups(ImVec2 ws)
     case SEL_FPS:         clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), fpsOpts, 4, videoConfig.fps, &selPopup, pal.Accent, 13.0f); break;
     case SEL_SEGTIME_UNIT:clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), timeUnitOpts, 3, videoConfig.segTimeUnit, &selPopup, pal.Accent, 13.0f); break;
     case SEL_SEGSIZE_UNIT:clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), sizeUnitOpts, 2, videoConfig.segSizeUnit, &selPopup, pal.Accent, 13.0f); break;
-    case SEL_CAPSOURCE:   clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), capSourceOpts, 2, (int)videoConfig.captureSource, &selPopup, pal.Accent, 12.5f); break;
+    case SEL_CAPSOURCE:   clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), capSourceOpts, 3, (int)videoConfig.captureSource, &selPopup, pal.Accent, 12.5f); break;
+    case SEL_ENCODER:     clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), encoderOpts, 4, videoConfig.encoderBackend, &selPopup, pal.Accent, 12.5f); break;
     case SEL_MONITOR:     clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), dynamicMonOpts, dynamicMonCount, videoConfig.monitorIndex, &selPopup, pal.Accent, 12.0f); break;
     case SEL_WINDOWTARGET:clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), dynamicWinOpts, dynamicWinCount, windowSelectIdx, &selPopup, pal.Accent, 12.0f); break;
     case SEL_RATECONTROL: clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), rateControlOpts, 3, (int)videoConfig.rateControl, &selPopup, pal.Accent, 12.5f); break;
@@ -316,11 +324,15 @@ void OverlayApp::RenderSelectPopups(ImVec2 ws)
         if (host) host->SetVideoConfig(videoConfig);
         break;
     case SEL_CAPSOURCE:
-        videoConfig.captureSource = (CaptureSourceType)clicked;
+        videoConfig.captureSource = (CaptureSourceType)capSourceOpts[clicked].value;
         if (videoConfig.captureSource == CaptureSourceType::Window)
             RefreshWindowList();
         else
             RefreshMonitorList();
+        if (host) host->SetVideoConfig(videoConfig);
+        break;
+    case SEL_ENCODER:
+        videoConfig.encoderBackend = encoderOpts[clicked].value;
         if (host) host->SetVideoConfig(videoConfig);
         break;
     case SEL_MONITOR:

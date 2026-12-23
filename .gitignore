@@ -42,6 +42,7 @@ gsr-kms-server
 # External Bundled Binaries & Dependencies
 # ===========================================================================
 external/ffmpeg/
+runitback/
 
 # ===========================================================================
 # CMake & Compilation Database

@@ -5,7 +5,7 @@
 ; =============================================================================
 
 #define MyAppName      "AmberPlay"
-#define MyAppVersion   "1.0.3"
+#define MyAppVersion   "1.0.4"
 #define MyAppPublisher "reyansh"
 #define MyAppExeName   "AmberPlay.exe"
 #define ReleaseDir     "..\build\imgui-overlay-win32-dx11\imgui-overlay\Release"

@@ -602,10 +602,11 @@ void OverlayApp::SubVideo(float contentW)
         y += S(151.3f) + S(16.0f);             // space-y-4
     }
 
-    // --- Capture source select (Entire Monitor vs Specific Window) ---
+    // --- Capture source select (WGC dGPU Display / DXGI Display / Specific Window) ---
     {
-        static const SelectOption capSourceOpts[2] = {
-            { "Entire Monitor (DXGI Desktop)", 0 },
+        static const SelectOption capSourceOpts[3] = {
+            { "Entire Monitor (WGC - Best FPS / dGPU)", 2 },
+            { "Entire Monitor (DXGI - Win10 no border)", 0 },
             { "Specific Window (WGC Game/App)", 1 }
         };
         float labelW, ctrlW;
@@ -615,12 +616,31 @@ void OverlayApp::SubVideo(float contentW)
         DrawText(dl, ImVec2(origin.x, labelY + (S(LineH(13.5f)) - S(13.5f * 1.21f)) * 0.5f),
                  "Capture source:", 13.5f, pal.TextCf);
         bool c = SelectControl("selCapSource", ImVec2(origin.x + labelW, y), ImVec2(ctrlW, rowH),
-                               capSourceOpts, 2, (int)videoConfig.captureSource, &selPopup, SEL_CAPSOURCE,
+                               capSourceOpts, 3, (int)videoConfig.captureSource, &selPopup, SEL_CAPSOURCE,
                                pal.Accent, pal.Accent, 12.5f, !Locked());
         if (c && selectGuard == SEL_CAPSOURCE) { selectGuard = 0; selPopup.open = false; }
         y += rowH + S(16.0f);
 
-        if (videoConfig.captureSource == CaptureSourceType::Display)
+        // Hardware encoder selector (Auto prefers dedicated GPU / NVENC on muxless laptops)
+        {
+            static const SelectOption encOpts[4] = {
+                { "Auto (Prefer dGPU / NVENC)", 0 },
+                { "AMD AMF (Radeon)", 1 },
+                { "NVIDIA NVENC (GeForce)", 2 },
+                { "Intel Quick Sync (QSV)", 3 }
+            };
+            float encLabelY = y + (rowH - S(LineH(13.5f))) * 0.5f;
+            DrawText(dl, ImVec2(origin.x, encLabelY + (S(LineH(13.5f)) - S(13.5f * 1.21f)) * 0.5f),
+                     "GPU encoder:", 13.5f, pal.TextCf);
+            bool ce = SelectControl("selEncoder", ImVec2(origin.x + labelW, y), ImVec2(ctrlW, rowH),
+                                    encOpts, 4, videoConfig.encoderBackend, &selPopup, SEL_ENCODER,
+                                    pal.Accent, pal.Accent, 12.5f, !Locked());
+            if (ce && selectGuard == SEL_ENCODER) { selectGuard = 0; selPopup.open = false; }
+            y += rowH + S(16.0f);
+        }
+
+        if (videoConfig.captureSource == CaptureSourceType::Display ||
+            videoConfig.captureSource == CaptureSourceType::DisplayWgc)
         {
             float btnW = S(80.0f);
             float gap = S(8.0f);
