@@ -121,6 +121,7 @@ public:
     void RefreshWindowList();
     void PostNotifyFromWorker(const char* message, NotifIcon icon = NotifIcon::Record);
     void PostGalleryScanFromWorker();
+    bool HasPendingWorkerItems() { std::lock_guard<std::mutex> lock(pendingMutex); return !pendingNotifs.empty() || pendingGalleryScan; }
     void SaveConfig();
     void LoadConfig();
 
