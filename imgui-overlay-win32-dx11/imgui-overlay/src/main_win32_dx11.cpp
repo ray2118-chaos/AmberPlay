@@ -33,6 +33,7 @@
 #include "capture/dxgi_capture.h"
 #include "capture/webcam_capture.h"
 #include "ipc/ipc_server.h"
+#include "platform/PlatformCommon.h"
 
 #pragma comment(lib, "d3dcompiler")
 #pragma comment(lib, "d3d11")
@@ -48,35 +49,6 @@ extern "C" {
     __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 0;
 }
 
-#define HOTKEY_ID_TOGGLE_OVERLAY    1001 // Alt+Z
-#define HOTKEY_ID_RECORD_TOGGLE     1002 // Alt+F9
-#define HOTKEY_ID_REPLAY_SAVE       1003 // Alt+F10
-#define HOTKEY_ID_REPLAY_TOGGLE     1004 // Alt+Shift+F10
-#define HOTKEY_ID_SCREENSHOT        1005 // Alt+F1
-#define HOTKEY_ID_MIC_TOGGLE        1006 // Ctrl+Alt+M
-
-#define IDI_AMBERPLAY_APP           101
-#define IDI_AMBERPLAY_IDLE          102
-#define IDI_AMBERPLAY_REC           103
-#define IDI_AMBERPLAY_PAUSE         104
-
-#define WM_TRAYICON                 (WM_USER + 101)
-#define TRAY_UID                    1001
-
-#define IDM_TRAY_TOGGLE_OVERLAY     2001
-#define IDM_TRAY_START_STOP_REC     2002
-#define IDM_TRAY_PAUSE_RESUME       2008
-#define IDM_TRAY_SAVE_REPLAY        2003
-#define IDM_TRAY_SCREENSHOT         2004
-#define IDM_TRAY_GALLERY            2005
-#define IDM_TRAY_SETTINGS           2006
-#define IDM_TRAY_EXIT               2007
-
-enum class TrayState {
-    Idle,
-    Recording,
-    Paused
-};
 
 class WindowsOverlayHost;
 static WindowsOverlayHost* g_pHost = nullptr;
@@ -102,116 +74,6 @@ static void SetOverlayInteractivity(HWND hWnd, bool interactive)
         SetWindowLongPtrW(hWnd, GWL_EXSTYLE, exStyle);
         SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
-}
-
-static bool RegisterAppHotkeys(HWND hWnd)
-{
-    struct HotkeyDef {
-        int id;
-        UINT mod;
-        UINT vk;
-        const char* name;
-    };
-    HotkeyDef defs[] = {
-        { HOTKEY_ID_TOGGLE_OVERLAY, MOD_ALT | MOD_NOREPEAT, 'Z', "Alt+Z (Toggle Overlay)" },
-        { HOTKEY_ID_RECORD_TOGGLE,  MOD_ALT | MOD_NOREPEAT, VK_F9, "Alt+F9 (Toggle Recording)" },
-        { HOTKEY_ID_REPLAY_SAVE,    MOD_ALT | MOD_NOREPEAT, VK_F10, "Alt+F10 (Save Instant Replay)" },
-        { HOTKEY_ID_REPLAY_TOGGLE,  MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F10, "Alt+Shift+F10 (Toggle Instant Replay)" },
-        { HOTKEY_ID_SCREENSHOT,     MOD_ALT | MOD_NOREPEAT, VK_F1, "Alt+F1 (Capture Screenshot)" },
-        { HOTKEY_ID_MIC_TOGGLE,     MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M', "Ctrl+Alt+M (Toggle Microphone)" },
-    };
-
-    bool allOk = true;
-    for (const auto& h : defs)
-    {
-        if (RegisterHotKey(hWnd, h.id, h.mod, h.vk))
-        {
-            printf("[Hotkeys] Registered global hotkey: %s\n", h.name);
-        }
-        else
-        {
-            DWORD err = GetLastError();
-            printf("[Hotkeys] Note: Could not register %s (Error code: %lu)\n", h.name, err);
-            allOk = false;
-        }
-    }
-    return allOk;
-}
-
-static void UnregisterAppHotkeys(HWND hWnd)
-{
-    UnregisterHotKey(hWnd, HOTKEY_ID_TOGGLE_OVERLAY);
-    UnregisterHotKey(hWnd, HOTKEY_ID_RECORD_TOGGLE);
-    UnregisterHotKey(hWnd, HOTKEY_ID_REPLAY_SAVE);
-    UnregisterHotKey(hWnd, HOTKEY_ID_REPLAY_TOGGLE);
-    UnregisterHotKey(hWnd, HOTKEY_ID_SCREENSHOT);
-    UnregisterHotKey(hWnd, HOTKEY_ID_MIC_TOGGLE);
-}
-
-static UINT ParseComboToVk(const char* combo, UINT* outMod, bool includeMouse)
-{
-    if (outMod) *outMod = 0;
-    if (!combo || !combo[0]) return 0;
-
-    UINT mod = 0;
-    if (strstr(combo, "Ctrl"))  mod |= MOD_CONTROL;
-    if (strstr(combo, "Alt"))   mod |= MOD_ALT;
-    if (strstr(combo, "Shift")) mod |= MOD_SHIFT;
-    if (outMod) *outMod = mod;
-
-    const char* pKey = combo;
-    const char* lastPlus = strrchr(combo, '+');
-    if (lastPlus) pKey = lastPlus + 1;
-
-    if (pKey[0] == 'F' && pKey[1] >= '1' && pKey[1] <= '9')
-    {
-        int fNum = atoi(pKey + 1);
-        if (fNum >= 1 && fNum <= 12) return (UINT)(VK_F1 + (fNum - 1));
-    }
-    if (strlen(pKey) == 1)
-    {
-        char c = (char)toupper((unsigned char)pKey[0]);
-        if (c >= 'A' && c <= 'Z') return (UINT)c;
-        if (c >= '0' && c <= '9') return (UINT)c;
-        switch (c)
-        {
-        case '`':
-        case '~':  return VK_OEM_3;
-        case '-':  return VK_OEM_MINUS;
-        case '=':  return VK_OEM_PLUS;
-        case ',':  return VK_OEM_COMMA;
-        case '.':  return VK_OEM_PERIOD;
-        case '/':  return VK_OEM_2;
-        case ';':  return VK_OEM_1;
-        case '\'': return VK_OEM_7;
-        case '[':  return VK_OEM_4;
-        case ']':  return VK_OEM_6;
-        case '\\': return VK_OEM_5;
-        default:   break;
-        }
-    }
-    if (_stricmp(pKey, "Space") == 0)                                     return VK_SPACE;
-    if (_stricmp(pKey, "Tab") == 0)                                       return VK_TAB;
-    if (_stricmp(pKey, "Enter") == 0)                                     return VK_RETURN;
-    if (_stricmp(pKey, "Backspace") == 0)                                 return VK_BACK;
-    if (_stricmp(pKey, "Caps") == 0 || _stricmp(pKey, "CapsLock") == 0)   return VK_CAPITAL;
-    if (_stricmp(pKey, "Insert") == 0 || _stricmp(pKey, "Ins") == 0)      return VK_INSERT;
-    if (_stricmp(pKey, "Delete") == 0 || _stricmp(pKey, "Del") == 0)      return VK_DELETE;
-    if (_stricmp(pKey, "Home") == 0)                                      return VK_HOME;
-    if (_stricmp(pKey, "End") == 0)                                       return VK_END;
-    if (_stricmp(pKey, "PageUp") == 0 || _stricmp(pKey, "PgUp") == 0)     return VK_PRIOR;
-    if (_stricmp(pKey, "PageDown") == 0 || _stricmp(pKey, "PgDn") == 0)   return VK_NEXT;
-    if (_stricmp(pKey, "Up") == 0)                                        return VK_UP;
-    if (_stricmp(pKey, "Down") == 0)                                      return VK_DOWN;
-    if (_stricmp(pKey, "Left") == 0)                                      return VK_LEFT;
-    if (_stricmp(pKey, "Right") == 0)                                     return VK_RIGHT;
-    if (includeMouse)
-    {
-        if (_stricmp(pKey, "Mouse3") == 0) return VK_MBUTTON;
-        if (_stricmp(pKey, "Mouse4") == 0) return VK_XBUTTON1;
-        if (_stricmp(pKey, "Mouse5") == 0) return VK_XBUTTON2;
-    }
-    return 0;
 }
 
 static std::wstring Utf8ToWide(const char* utf8)
@@ -302,6 +164,81 @@ static void PopulateAudioTrackSettings(const ov::OverlayApp* app, gsr::RecorderS
     }
     s.captureAudio = true;
     s.captureMic = false;
+}
+
+static std::string SanitizeFolderName(const std::string& raw)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw)
+    {
+        if (c < 32 || c == '<' || c == '>' || c == ':' || c == '"' ||
+            c == '/' || c == '\\' || c == '|' || c == '?' || c == '*')
+            out.push_back(' ');
+        else
+            out.push_back((char)c);
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    size_t start = 0;
+    while (start < out.size() && out[start] == ' ') start++;
+    out = out.substr(start);
+    if (out.size() > 48) out.resize(48);
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    if (out == "." || out == "..") return "Desktop";
+    return out;
+}
+
+static std::string ResolveCaptureOutputDir(const ov::OverlayApp* app)
+{
+    wchar_t userProfile[MAX_PATH] = L"";
+    GetEnvironmentVariableW(L"USERPROFILE", userProfile, MAX_PATH);
+    std::filesystem::path baseDir = (app && app->videoPath[0] != '\0')
+        ? std::filesystem::u8path(app->videoPath)
+        : (std::filesystem::path(userProfile) / L"Videos" / L"AmberPlay");
+
+    if (app && app->generalPrefs.gameSubfolders)
+    {
+        std::string sub;
+        if (app->videoConfig.captureSource == ov::CaptureSourceType::Window && app->videoConfig.targetWindowName[0] != '\0')
+        {
+            sub = SanitizeFolderName(app->videoConfig.targetWindowName);
+        }
+        else
+        {
+            HWND fg = GetForegroundWindow();
+            if (fg && fg != g_hWnd)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(fg, &pid);
+                if (pid != 0)
+                {
+                    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                    if (hProc)
+                    {
+                        wchar_t exeBuf[MAX_PATH] = L"";
+                        DWORD len = MAX_PATH;
+                        if (QueryFullProcessImageNameW(hProc, 0, exeBuf, &len))
+                        {
+                            std::filesystem::path ep(exeBuf);
+                            std::string stem = ep.stem().string();
+                            if (_stricmp(stem.c_str(), "explorer") != 0 &&
+                                _stricmp(stem.c_str(), "ApplicationFrameHost") != 0)
+                                sub = SanitizeFolderName(stem);
+                        }
+                        CloseHandle(hProc);
+                    }
+                }
+            }
+            if (sub.empty()) sub = "Desktop";
+        }
+        if (!sub.empty())
+            baseDir /= std::filesystem::u8path(sub);
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(baseDir, ec);
+    auto u8 = baseDir.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
 static gsr::RecorderSettings BuildRecorderSettings(const ov::OverlayApp* app)
@@ -396,7 +333,8 @@ static gsr::RecorderSettings BuildRecorderSettings(const ov::OverlayApp* app)
         s.segmentMaxBytes = (int64_t)app->videoConfig.segSizeValue * mult;
     }
 
-    s.outputDirectory = (app->videoPath[0] != '\0') ? app->videoPath : "";
+    s.monitorIndex = app->videoConfig.monitorIndex;
+    s.outputDirectory = ResolveCaptureOutputDir(app);
     s.tempDirectory = (app->tempPath[0] != '\0') ? app->tempPath : "";
     PopulateAudioTrackSettings(app, s);
     return s;
@@ -482,6 +420,34 @@ public:
 
         app->SetAudioSourceList(sources);
         g_settingsDirty.store(true);
+    }
+
+    void RefreshMonitorList() override
+    {
+        if (!app) return;
+        auto displays = gsr::DxgiCapture::EnumerateDisplays();
+        std::vector<ov::MonitorEntry> entries;
+        for (size_t i = 0; i < displays.size(); ++i)
+        {
+            const auto& d = displays[i];
+            int hz = d.refreshRateDenominator ? (d.refreshRateNumerator / d.refreshRateDenominator) : 60;
+            char buf[128];
+            snprintf(buf, sizeof(buf), "Display %zu (%dx%d @ %dHz)%s",
+                     i + 1, d.width, d.height, hz, d.isPrimary ? " [Primary]" : "");
+            entries.push_back({ (int)i, buf });
+        }
+        app->SetMonitorList(entries);
+        g_settingsDirty.store(true);
+    }
+
+    void CheckForUpdates() override
+    {
+        CheckForAmberPlayUpdatesAsync(g_hWnd, app, AMBERPLAY_VERSION);
+    }
+
+    void OpenReleasesPage() override
+    {
+        OpenAmberPlayReleasesPage();
     }
 
     void RefreshWindowList() override
@@ -611,6 +577,8 @@ public:
                 app->PostNotifyFromWorker(msg, ov::NotifIcon::Replay);
                 if (info.success)
                     app->PostGalleryScanFromWorker();
+                if (g_hWnd)
+                    PostMessageW(g_hWnd, WM_NULL, 0, 0);
             }
         });
     }
@@ -661,11 +629,7 @@ public:
 
     void ExecuteScreenshotCapture(int cropX, int cropY, int cropW, int cropH)
     {
-        wchar_t userProfile[MAX_PATH] = L"";
-        GetEnvironmentVariableW(L"USERPROFILE", userProfile, MAX_PATH);
-        std::filesystem::path dir = (app && app->videoPath[0] != '\0')
-            ? std::filesystem::u8path(app->videoPath)
-            : (std::filesystem::path(userProfile) / L"Videos" / L"AmberPlay");
+        std::filesystem::path dir = std::filesystem::u8path(ResolveCaptureOutputDir(app));
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
 
@@ -677,17 +641,22 @@ public:
         int fmt = (app ? (int)app->imageConfig.format : 0);
         const char* ext = (fmt == 1) ? ".jpg" : (fmt == 2 ? ".bmp" : ".png");
 
-        char fname[128];
-        snprintf(fname, sizeof(fname), "Screenshot_%04d-%02d-%02d_%02d-%02d-%02d%s",
+        char stem[128];
+        snprintf(stem, sizeof(stem), "Screenshot_%04d-%02d-%02d_%02d-%02d-%02d",
                  tmNow.tm_year + 1900, tmNow.tm_mon + 1, tmNow.tm_mday,
-                 tmNow.tm_hour, tmNow.tm_min, tmNow.tm_sec, ext);
-        std::filesystem::path fullPath = dir / fname;
+                 tmNow.tm_hour, tmNow.tm_min, tmNow.tm_sec);
+        std::filesystem::path fullPath = dir / (std::string(stem) + ext);
+        for (int suffix = 1; std::filesystem::exists(fullPath, ec) && suffix < 1000; ++suffix)
+        {
+            fullPath = dir / (std::string(stem) + "_" + std::to_string(suffix) + ext);
+        }
         std::string fullPathUtf8 = fullPath.u8string();
 
         bool captureCursor = (app ? app->imageConfig.captureCursor : true);
         bool copyToClip = (app ? app->imageConfig.copyToClipboard : true);
         int quality = (app ? app->imageConfig.jpgQuality : 90);
         bool excludeOverlay = (app ? app->generalPrefs.excludeOverlay : true);
+        int monitorIdx = (app ? app->videoConfig.monitorIndex : -1);
 
         bool ok = false;
         // Fast path: if actively recording/replaying fullscreen PNG, read directly from recorder's GPU surface
@@ -713,7 +682,7 @@ public:
 
             ok = gsr::DxgiCapture::CaptureScreenToFile(fullPathUtf8.c_str(), captureCursor,
                                                        cropX, cropY, cropW, cropH,
-                                                       fmt, quality, copyToClip);
+                                                       fmt, quality, copyToClip, monitorIdx);
 
             if (hidForShot)
             {
@@ -1085,17 +1054,8 @@ static void CleanupDeviceD3D()
 #endif
 
 // ---------------------------------------------------------------------------
-// Tray Notification & Menu Management
+// Overlay visibility helpers (tray implementation moved to platform/TrayMenu.cpp)
 // ---------------------------------------------------------------------------
-static HICON g_hIconApp = nullptr;
-static HICON g_hIconTrayIdle = nullptr;
-static HICON g_hIconTrayRec = nullptr;
-static HICON g_hIconTrayPause = nullptr;
-static NOTIFYICONDATAW g_nid = { sizeof(g_nid) };
-static bool g_trayAdded = false;
-static TrayState g_currentTrayState = TrayState::Idle;
-static UINT g_uTaskbarRestartMsg = 0;
-
 static void ToggleOverlay(HWND hWnd)
 {
     if (g_pickingFolder) return;
@@ -1124,198 +1084,6 @@ static void OpenOverlayView(HWND hWnd, ov::View v)
     }
 }
 
-// Dark-theme owner-drawn tray menu helpers
-struct DarkMenuItem {
-    std::wstring text;
-    bool isSeparator = false;
-};
-static std::deque<DarkMenuItem> g_darkMenuItems; // std::deque guarantees pointer stability for HMENU itemData
-static HFONT g_hTrayFont = nullptr;
-
-static void EnableWindowsDarkMenus()
-{
-    static bool s_initialized = false;
-    static HMODULE s_hUx = nullptr;
-    using SetPreferredAppModeFn = int (WINAPI*)(int);
-    using FlushMenuThemesFn = void (WINAPI*)();
-    static SetPreferredAppModeFn s_setMode = nullptr;
-    static FlushMenuThemesFn s_flushThemes = nullptr;
-
-    if (!s_initialized)
-    {
-        s_initialized = true;
-        s_hUx = LoadLibraryW(L"uxtheme.dll");
-        if (s_hUx)
-        {
-            s_setMode = (SetPreferredAppModeFn)GetProcAddress(s_hUx, MAKEINTRESOURCEA(135));
-            s_flushThemes = (FlushMenuThemesFn)GetProcAddress(s_hUx, MAKEINTRESOURCEA(136));
-        }
-    }
-    if (s_setMode) s_setMode(2); // ForceDark
-    if (s_flushThemes) s_flushThemes();
-}
-
-static constexpr COLORREF WinRgb(BYTE r, BYTE g, BYTE b)
-{
-    return ((COLORREF)(((BYTE)(r) | ((WORD)((BYTE)(g)) << 8)) | (((DWORD)(BYTE)(b)) << 16)));
-}
-
-static void ShowTrayMenu(HWND hWnd)
-{
-    EnableWindowsDarkMenus();
-    HMENU hMenu = CreatePopupMenu();
-    if (!hMenu) return;
-
-    if (!g_hTrayFont)
-    {
-        g_hTrayFont = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                  CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    }
-
-    g_darkMenuItems.clear();
-    auto addItem = [&](UINT id, const std::wstring& label) {
-        g_darkMenuItems.push_back({ label, false });
-        AppendMenuW(hMenu, MF_OWNERDRAW, id, (LPCWSTR)&g_darkMenuItems.back());
-    };
-    auto addSep = [&]() {
-        g_darkMenuItems.push_back({ L"", true });
-        AppendMenuW(hMenu, MF_OWNERDRAW | MF_SEPARATOR, 0, (LPCWSTR)&g_darkMenuItems.back());
-    };
-
-    bool isRec = g_pHost && g_pHost->recorder.IsRecording();
-    bool isOverlayVisible = g_pApp && g_pApp->overlayVisible;
-
-    addItem(IDM_TRAY_TOGGLE_OVERLAY, isOverlayVisible ? L"Hide Overlay (Alt+Z)" : L"Show Overlay (Alt+Z)");
-    addSep();
-
-    if (isRec)
-    {
-        double dur = g_pHost ? g_pHost->recorder.GetDurationSeconds() : 0.0;
-        bool isPaused = g_pHost && g_pHost->recorder.IsPaused();
-        int m = (int)(dur / 60.0);
-        int s = (int)(dur) % 60;
-        wchar_t recBuf[64];
-        swprintf_s(recBuf, isPaused ? L"Stop Recording (Paused %02d:%02d)" : L"Stop Recording (%02d:%02d)", m, s);
-        addItem(IDM_TRAY_START_STOP_REC, recBuf);
-        addItem(IDM_TRAY_PAUSE_RESUME, isPaused ? L"Resume Recording" : L"Pause Recording");
-    }
-    else
-    {
-        addItem(IDM_TRAY_START_STOP_REC, L"Start Recording (Alt+F9)");
-    }
-
-    addItem(IDM_TRAY_SAVE_REPLAY, L"Save Instant Replay (Alt+F10)");
-    addItem(IDM_TRAY_SCREENSHOT, L"Capture Screenshot (Alt+F1)");
-    addSep();
-
-    addItem(IDM_TRAY_GALLERY, L"Gallery");
-    addItem(IDM_TRAY_SETTINGS, L"Settings");
-    addSep();
-
-    addItem(IDM_TRAY_EXIT, L"Exit AmberPlay");
-
-    // Set dark menu background brush so edges/borders match seamlessly
-    MENUINFO mi{};
-    mi.cbSize = sizeof(mi);
-    mi.fMask = MIM_BACKGROUND;
-    HBRUSH hBg = CreateSolidBrush(WinRgb(22, 26, 29));
-    mi.hbrBack = hBg;
-    SetMenuInfo(hMenu, &mi);
-
-    POINT pt;
-    GetCursorPos(&pt);
-    SetForegroundWindow(hWnd);
-    TrackPopupMenuEx(hMenu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, hWnd, nullptr);
-    PostMessage(hWnd, WM_NULL, 0, 0);
-    DestroyMenu(hMenu);
-    DeleteObject(hBg);
-}
-
-static void InitTray(HWND hWnd, HINSTANCE hInstance)
-{
-    if (g_uTaskbarRestartMsg == 0)
-        g_uTaskbarRestartMsg = RegisterWindowMessageW(L"TaskbarCreated");
-
-    int cxSm = GetSystemMetrics(SM_CXSMICON);
-    int cySm = GetSystemMetrics(SM_CYSMICON);
-    if (!g_hIconApp)
-        g_hIconApp = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_AMBERPLAY_APP), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
-    if (!g_hIconTrayIdle)
-        g_hIconTrayIdle = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_AMBERPLAY_IDLE), IMAGE_ICON, cxSm, cySm, 0);
-    if (!g_hIconTrayRec)
-        g_hIconTrayRec = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_AMBERPLAY_REC), IMAGE_ICON, cxSm, cySm, 0);
-    if (!g_hIconTrayPause)
-        g_hIconTrayPause = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_AMBERPLAY_PAUSE), IMAGE_ICON, cxSm, cySm, 0);
-
-    if (!g_hIconTrayIdle) g_hIconTrayIdle = g_hIconApp ? g_hIconApp : LoadIcon(nullptr, IDI_APPLICATION);
-    if (!g_hIconTrayRec)  g_hIconTrayRec  = g_hIconTrayIdle;
-    if (!g_hIconTrayPause) g_hIconTrayPause = g_hIconTrayIdle;
-
-    ZeroMemory(&g_nid, sizeof(g_nid));
-    g_nid.cbSize = sizeof(NOTIFYICONDATAW);
-    g_nid.hWnd = hWnd;
-    g_nid.uID = TRAY_UID;
-    g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    g_nid.uCallbackMessage = WM_TRAYICON;
-    g_nid.hIcon = g_hIconTrayIdle;
-    wcsncpy_s(g_nid.szTip, L"AmberPlay (Alt+Z)", _TRUNCATE);
-
-    if (Shell_NotifyIconW(NIM_ADD, &g_nid))
-    {
-        g_trayAdded = true;
-    }
-}
-
-static void UpdateTrayState(HWND hWnd, TrayState state, const wchar_t* tipText)
-{
-    if (!g_trayAdded) return;
-
-    bool needUpdate = false;
-    UINT uFlags = 0;
-
-    if (state != g_currentTrayState)
-    {
-        g_currentTrayState = state;
-        HICON hNewIcon = g_hIconTrayIdle;
-        if (state == TrayState::Recording)
-            hNewIcon = g_hIconTrayRec;
-        else if (state == TrayState::Paused)
-            hNewIcon = g_hIconTrayPause;
-
-        g_nid.hIcon = hNewIcon;
-        uFlags |= NIF_ICON;
-        needUpdate = true;
-    }
-
-    if (tipText && wcscmp(g_nid.szTip, tipText) != 0)
-    {
-        wcsncpy_s(g_nid.szTip, tipText, _TRUNCATE);
-        uFlags |= NIF_TIP;
-        needUpdate = true;
-    }
-
-    if (needUpdate)
-    {
-        g_nid.uFlags = uFlags;
-        Shell_NotifyIconW(NIM_MODIFY, &g_nid);
-    }
-}
-
-static void RemoveTray()
-{
-    if (g_trayAdded)
-    {
-        Shell_NotifyIconW(NIM_DELETE, &g_nid);
-        g_trayAdded = false;
-    }
-    if (g_hIconTrayIdle && g_hIconTrayIdle != g_hIconApp) { DestroyIcon(g_hIconTrayIdle); g_hIconTrayIdle = nullptr; }
-    if (g_hIconTrayRec && g_hIconTrayRec != g_hIconApp) { DestroyIcon(g_hIconTrayRec); g_hIconTrayRec = nullptr; }
-    if (g_hIconTrayPause && g_hIconTrayPause != g_hIconApp) { DestroyIcon(g_hIconTrayPause); g_hIconTrayPause = nullptr; }
-    if (g_hIconApp) { DestroyIcon(g_hIconApp); g_hIconApp = nullptr; }
-    if (g_hTrayFont) { DeleteObject(g_hTrayFont); g_hTrayFont = nullptr; }
-}
-
 // ---------------------------------------------------------------------------
 // WndProc
 // ---------------------------------------------------------------------------
@@ -1323,9 +1091,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    if (g_uTaskbarRestartMsg != 0 && msg == g_uTaskbarRestartMsg)
+    UINT taskbarMsg = GetTaskbarRestartMessage();
+    if (taskbarMsg != 0 && msg == taskbarMsg)
     {
-        Shell_NotifyIconW(NIM_ADD, &g_nid);
+        ReaddTrayOnTaskbarRestart();
         return 0;
     }
 
@@ -1344,77 +1113,13 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
             return 0;
         break;
     case WM_MEASUREITEM:
-    {
-        LPMEASUREITEMSTRUCT lpmis = (LPMEASUREITEMSTRUCT)lParam;
-        if (lpmis && lpmis->CtlType == ODT_MENU && lpmis->itemData)
-        {
-            const DarkMenuItem* item = (const DarkMenuItem*)lpmis->itemData;
-            if (item->isSeparator)
-            {
-                lpmis->itemWidth = 220;
-                lpmis->itemHeight = 9;
-            }
-            else
-            {
-                HDC hdc = GetDC(hWnd);
-                HFONT oldFont = g_hTrayFont ? (HFONT)SelectObject(hdc, g_hTrayFont) : nullptr;
-                SIZE sz{};
-                GetTextExtentPoint32W(hdc, item->text.c_str(), (int)item->text.size(), &sz);
-                if (oldFont) SelectObject(hdc, oldFont);
-                ReleaseDC(hWnd, hdc);
-                lpmis->itemWidth = (UINT)std::max<LONG>(220, sz.cx + 36);
-                lpmis->itemHeight = 30;
-            }
+        if (HandleTrayMeasureItem(hWnd, (LPMEASUREITEMSTRUCT)lParam))
             return TRUE;
-        }
         break;
-    }
     case WM_DRAWITEM:
-    {
-        LPDRAWITEMSTRUCT lpdis = (LPDRAWITEMSTRUCT)lParam;
-        if (lpdis && lpdis->CtlType == ODT_MENU && lpdis->itemData)
-        {
-            const DarkMenuItem* item = (const DarkMenuItem*)lpdis->itemData;
-            HDC hdc = lpdis->hDC;
-            RECT rc = lpdis->rcItem;
-
-            HBRUSH bg = CreateSolidBrush(WinRgb(22, 26, 29));
-            FillRect(hdc, &rc, bg);
-            DeleteObject(bg);
-
-            if (item->isSeparator)
-            {
-                int midY = (rc.top + rc.bottom) / 2;
-                RECT lineRc = { rc.left + 10, midY, rc.right - 10, midY + 1 };
-                HBRUSH sep = CreateSolidBrush(WinRgb(48, 54, 60));
-                FillRect(hdc, &lineRc, sep);
-                DeleteObject(sep);
-            }
-            else
-            {
-                bool selected = (lpdis->itemState & ODS_SELECTED) != 0;
-                if (selected)
-                {
-                    COLORREF accent = WinRgb(229, 37, 33); // AmberPlay Red
-                    if (g_pApp && g_pApp->theme == ov::ThemeId::Blue) accent = WinRgb(37, 130, 235);
-                    else if (g_pApp && g_pApp->theme == ov::ThemeId::Green) accent = WinRgb(118, 185, 0);
-                    RECT hl = { rc.left + 4, rc.top + 2, rc.right - 4, rc.bottom - 2 };
-                    HBRUSH hb = CreateSolidBrush(accent);
-                    FillRect(hdc, &hl, hb);
-                    DeleteObject(hb);
-                }
-
-                SetBkMode(hdc, TRANSPARENT);
-                SetTextColor(hdc, selected ? WinRgb(255, 255, 255) : WinRgb(225, 228, 232));
-                HFONT oldFont = g_hTrayFont ? (HFONT)SelectObject(hdc, g_hTrayFont) : nullptr;
-                RECT txtRc = { rc.left + 16, rc.top, rc.right - 12, rc.bottom };
-                DrawTextW(hdc, item->text.c_str(), -1, &txtRc, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-                if (oldFont) SelectObject(hdc, oldFont);
-            }
+        if (HandleTrayDrawItem((LPDRAWITEMSTRUCT)lParam, g_pApp ? (int)g_pApp->theme : 0))
             return TRUE;
-        }
         break;
-    }
     case WM_TRAYICON:
     {
         if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK)
@@ -1424,7 +1129,13 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }
         else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU)
         {
-            ShowTrayMenu(hWnd);
+            TrayContext ctx{};
+            ctx.isRecording = g_pHost && g_pHost->recorder.IsRecording();
+            ctx.isPaused = g_pHost && g_pHost->recorder.IsPaused();
+            ctx.durationSec = ctx.isRecording ? g_pHost->recorder.GetDurationSeconds() : 0.0;
+            ctx.overlayVisible = g_pApp && g_pApp->overlayVisible;
+            ctx.themeIdx = g_pApp ? (int)g_pApp->theme : 0;
+            ShowTrayMenu(hWnd, ctx);
             return 0;
         }
         break;
@@ -1707,20 +1418,6 @@ static bool FindFontDir(std::string& outNarrow)
 }
 
 // ---------------------------------------------------------------------------
-// Global Push-To-Talk Key Detection
-// ---------------------------------------------------------------------------
-static bool IsPttComboHeldDown(const char* combo)
-{
-    UINT mod = 0;
-    UINT vk = ParseComboToVk(combo, &mod, true);
-    if (vk == 0) return false;
-    if ((mod & MOD_CONTROL) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) return false;
-    if ((mod & MOD_ALT) && !(GetAsyncKeyState(VK_MENU) & 0x8000)) return false;
-    if ((mod & MOD_SHIFT) && !(GetAsyncKeyState(VK_SHIFT) & 0x8000)) return false;
-    return (GetAsyncKeyState((int)vk) & 0x8000) != 0;
-}
-
-// ---------------------------------------------------------------------------
 // WinMain
 // ---------------------------------------------------------------------------
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
@@ -1826,6 +1523,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
     app.Init(uiScale, &host, fontDir.c_str());
     host.InitBackend();
     host.RefreshAudioSources();
+    host.RefreshMonitorList();
     host.RefreshWindowList();
 
     // Sync 'Start with Windows' toggle with actual HKCU Run registry entry
@@ -2004,8 +1702,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
 
         if (completelyIdle && s_wasCompletelyIdle && idleSig == s_lastIdleSig)
         {
-            // Keep tray tooltip accurate if needed, sleep peacefully watching hotkeys/PTT/IPC
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
+            // True 0-wakeup idle mode: sleep INFINITE if no Mouse3/4/5 shortcut is bound!
+            bool needMousePoll = false;
+            for (int i = 0; i < 7; ++i)
+            {
+                if (i == 1) continue; // PTT only matters during recording/replay (where completelyIdle is false)
+                if (strstr(app.shortcuts[i].combo, "Mouse")) { needMousePoll = true; break; }
+            }
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, needMousePoll ? 100 : INFINITE, QS_ALLINPUT);
             continue;
         }
         s_lastIdleSig = idleSig;

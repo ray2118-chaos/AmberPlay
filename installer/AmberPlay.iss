@@ -5,7 +5,7 @@
 ; =============================================================================
 
 #define MyAppName      "AmberPlay"
-#define MyAppVersion   "1.0.0"
+#define MyAppVersion   "1.0.3"
 #define MyAppPublisher "reyansh"
 #define MyAppExeName   "AmberPlay.exe"
 #define ReleaseDir     "..\build\imgui-overlay-win32-dx11\imgui-overlay\Release"
@@ -24,6 +24,11 @@ OutputDir=Output
 OutputBaseFilename=AmberPlay-Setup
 SetupIconFile={#IconPath}
 UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+VersionInfoVersion={#MyAppVersion}.0
+AppMutex=Local\AmberPlay_SingleInstance_Mutex
+CloseApplications=yes
+RestartApplications=no
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

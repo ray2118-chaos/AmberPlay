@@ -124,32 +124,8 @@ target_link_libraries(gsr_core PUBLIC
 )
 
 # ---------------------------------------------------------------------------
-# Test Executables
+# FFmpeg Runtime DLL list (excluding unused avdevice/avfilter)
 # ---------------------------------------------------------------------------
-add_executable(gsr_capture_test src/test_capture.cpp)
-target_link_libraries(gsr_capture_test PRIVATE gsr_core)
-
-add_executable(gsr_color_test src/test_color_conversion.cpp)
-target_link_libraries(gsr_color_test PRIVATE gsr_core)
-
-add_executable(gsr_encoder_test src/test_video_encoder.cpp)
-target_link_libraries(gsr_encoder_test PRIVATE gsr_core)
-
-add_executable(gsr_audio_test src/test_audio_capture.cpp)
-target_link_libraries(gsr_audio_test PRIVATE gsr_core)
-
-add_executable(gsr_record_test src/test_recorder.cpp)
-target_link_libraries(gsr_record_test PRIVATE gsr_core)
-
-add_executable(gsr_replay_test src/test_replay.cpp)
-target_link_libraries(gsr_replay_test PRIVATE gsr_core)
-
-add_executable(gsr_wgc_test src/test_wgc.cpp)
-target_link_libraries(gsr_wgc_test PRIVATE gsr_core)
-
-add_executable(gsr_ipc_test src/test_ipc.cpp)
-target_link_libraries(gsr_ipc_test PRIVATE gsr_core)
-
 set(FFMPEG_RUNTIME_DLLS
     "${FFMPEG_ROOT}/bin/avcodec-63.dll"
     "${FFMPEG_ROOT}/bin/avformat-63.dll"
@@ -169,13 +145,43 @@ if(NOT FFMPEG_ALL_USED_DLLS)
     list(FILTER FFMPEG_ALL_USED_DLLS EXCLUDE REGEX "avdevice|avfilter")
 endif()
 
-foreach(_tgt gsr_ipc_test gsr_wgc_test gsr_replay_test gsr_record_test gsr_audio_test gsr_encoder_test)
-    add_custom_command(TARGET ${_tgt} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${FFMPEG_ALL_USED_DLLS}
-            "$<TARGET_FILE_DIR:${_tgt}>"
-    )
-endforeach()
+# ---------------------------------------------------------------------------
+# Optional standalone backend test executables (-DBUILD_TESTS=ON)
+# ---------------------------------------------------------------------------
+option(BUILD_TESTS "Build standalone backend test executables" OFF)
+if(BUILD_TESTS)
+    add_executable(gsr_capture_test src/test_capture.cpp)
+    target_link_libraries(gsr_capture_test PRIVATE gsr_core)
+
+    add_executable(gsr_color_test src/test_color_conversion.cpp)
+    target_link_libraries(gsr_color_test PRIVATE gsr_core)
+
+    add_executable(gsr_encoder_test src/test_video_encoder.cpp)
+    target_link_libraries(gsr_encoder_test PRIVATE gsr_core)
+
+    add_executable(gsr_audio_test src/test_audio_capture.cpp)
+    target_link_libraries(gsr_audio_test PRIVATE gsr_core)
+
+    add_executable(gsr_record_test src/test_recorder.cpp)
+    target_link_libraries(gsr_record_test PRIVATE gsr_core)
+
+    add_executable(gsr_replay_test src/test_replay.cpp)
+    target_link_libraries(gsr_replay_test PRIVATE gsr_core)
+
+    add_executable(gsr_wgc_test src/test_wgc.cpp)
+    target_link_libraries(gsr_wgc_test PRIVATE gsr_core)
+
+    add_executable(gsr_ipc_test src/test_ipc.cpp)
+    target_link_libraries(gsr_ipc_test PRIVATE gsr_core)
+
+    foreach(_tgt gsr_ipc_test gsr_wgc_test gsr_replay_test gsr_record_test gsr_audio_test gsr_encoder_test)
+        add_custom_command(TARGET ${_tgt} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${FFMPEG_ALL_USED_DLLS}
+                "$<TARGET_FILE_DIR:${_tgt}>"
+        )
+    endforeach()
+endif()
 
 # ---------------------------------------------------------------------------
 # ImGui Overlay (GUI Frontend)

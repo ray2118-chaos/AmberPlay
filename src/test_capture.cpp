@@ -79,7 +79,7 @@ int main() {
     std::cout << "\n[4] Saving Screenshot with Hardware Cursor Burned In..." << std::endl;
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string cursorPngPath = std::string(userProfile) + "\\Videos\\Captures\\test_dxgi_cursor_capture.png";
+    std::string cursorPngPath = std::string(userProfile) + "\\Videos\\AmberPlay\\test_dxgi_cursor_capture.png";
 
     if (capture.SaveFrameToPng(cursorPngPath.c_str())) {
         std::cout << "[+] SUCCESS! Verified cursor screenshot saved to: " << cursorPngPath << std::endl;
@@ -90,7 +90,7 @@ int main() {
     std::cout << "\n[5] Testing Cursor Toggle (captureCursor = false)..." << std::endl;
     capture.SetCaptureCursor(false);
     capture.AcquireFrame(30);
-    std::string noCursorPngPath = std::string(userProfile) + "\\Videos\\Captures\\test_dxgi_nocursor_capture.png";
+    std::string noCursorPngPath = std::string(userProfile) + "\\Videos\\AmberPlay\\test_dxgi_nocursor_capture.png";
     if (capture.SaveFrameToPng(noCursorPngPath.c_str())) {
         std::cout << "[+] SUCCESS! Verified screenshot without cursor saved to: " << noCursorPngPath << std::endl;
     }

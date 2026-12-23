@@ -204,15 +204,16 @@ void OverlayApp::SubGeneral(float contentW)
 
     // --- preference sections ---
     struct Row { bool GeneralPrefs::*key; const char* label; };
-    const struct { int padTop; const char* section; Row rows[3]; } sections[2] = {
+    const struct { int padTop; const char* section; Row rows[4]; } sections[2] = {
         { 16, "Startup & System", {
             { &GeneralPrefs::startWithWindows, "Start with Windows" },
             { &GeneralPrefs::desktopCapture,   "Desktop capture" },
-            { &GeneralPrefs::notifications,    "In-game slide notifications" } } },
+            { &GeneralPrefs::notifications,    "In-game slide notifications" },
+            { &GeneralPrefs::gameSubfolders,   "Save captures in game subfolders" } } },
         { 8,  "Mouse cursor & capture visibility", {
             { &GeneralPrefs::captureCursor,    "Capture mouse cursor" },
             { &GeneralPrefs::excludeOverlay,   "Hide overlay from capture" },
-            { nullptr, nullptr } } },
+            { nullptr, nullptr }, { nullptr, nullptr } } },
     };
     for (int s = 0; s < 2; s++)
     {
@@ -221,7 +222,7 @@ void OverlayApp::SubGeneral(float contentW)
         DrawText(dl, ImVec2(origin.x, y + (S(LineH(14.0f)) - S(14.0f * 1.21f)) * 0.5f),
                  sections[s].section, 14.0f, pal.TextWhite, 700);
         y += S(LineH(14.0f)) + S(8.0f);
-        for (int r = 0; r < 3; r++)
+        for (int r = 0; r < 4; r++)
         {
             if (!sections[s].rows[r].key) break;
             const Row& row = sections[s].rows[r];
@@ -241,6 +242,62 @@ void OverlayApp::SubGeneral(float contentW)
             y += S(58.0f) + S(12.0f);
         }
         y += S(12.0f);
+    }
+
+    // --- About & Updates ---
+    {
+        dl->AddRectFilled(ImVec2(origin.x, y), ImVec2(origin.x + contentW, y + S(1.0f)), pal.BorderWhite10);
+        y += S(16.0f);
+        DrawText(dl, ImVec2(origin.x, y + (S(LineH(14.0f)) - S(14.0f * 1.21f)) * 0.5f),
+                 "About & Updates", 14.0f, pal.TextWhite, 700);
+        y += S(LineH(14.0f)) + S(10.0f);
+
+        float boxH = S(68.0f) + (updateStatusText.empty() ? 0.0f : S(20.0f));
+        dl->AddRectFilled(ImVec2(origin.x, y), ImVec2(origin.x + contentW, y + boxH), pal.TileBg2);
+        CrispBorder(dl, ImVec2(origin.x, y), ImVec2(contentW, boxH), S(1.0f), pal.BorderDark);
+
+        DrawText(dl, ImVec2(origin.x + S(16.0f), y + S(14.0f)),
+                 "AmberPlay v" AMBERPLAY_VERSION, 13.5f, pal.TextWhite, 700);
+        DrawText(dl, ImVec2(origin.x + S(16.0f), y + S(36.0f)),
+                 "Publisher: reyansh", 11.5f, pal.Text82);
+
+        float btnW = updateAvailable ? S(132.0f) : S(148.0f);
+        float btnH = S(34.0f);
+        float btnX = origin.x + contentW - S(16.0f) - btnW;
+        float btnY = y + S(16.0f);
+
+        BtnVisuals bv;
+        bv.bg = updateAvailable ? pal.Accent : pal.PanelBg;
+        bv.bgHover = updateAvailable ? pal.AccentHover : pal.GrayBtnBg;
+        bv.borderTh = S(1.0f);
+        bv.border = updateAvailable ? pal.Accent : pal.BorderSubtle;
+        bv.borderHover = pal.Accent;
+        LabelSpec bl;
+        bl.text = updateCheckInProgress ? "Checking..." : (updateAvailable ? "Open Releases" : "Check for updates");
+        bl.px = 12.0f;
+        bl.weight = 600;
+        bl.color = pal.TextWhite;
+        if (FlatBtn("btnCheckUpdates", ImVec2(btnX, btnY), ImVec2(btnW, btnH), bv, &bl, !updateCheckInProgress))
+        {
+            if (updateAvailable)
+            {
+                if (host) host->OpenReleasesPage();
+            }
+            else
+            {
+                updateCheckInProgress = true;
+                updateStatusText = "Checking GitHub Releases...";
+                if (host) host->CheckForUpdates();
+            }
+        }
+
+        if (!updateStatusText.empty())
+        {
+            ImU32 sc = updateAvailable ? pal.Accent : pal.Text82;
+            DrawText(dl, ImVec2(origin.x + S(16.0f), y + S(58.0f)),
+                     updateStatusText.c_str(), 11.5f, sc);
+        }
+        y += boxH + S(12.0f);
     }
 }
 

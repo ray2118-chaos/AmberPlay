@@ -79,7 +79,8 @@ public:
     // Robust screen capture (Fullscreen or Region Crop, multi-format PNG/JPG/BMP, clipboard)
     static bool CaptureScreenToFile(const char* filepath, bool captureCursor = true,
                                     int cropX = 0, int cropY = 0, int cropW = 0, int cropH = 0,
-                                    int format = 0, int quality = 90, bool copyToClipboard = true);
+                                    int format = 0, int quality = 90, bool copyToClipboard = true,
+                                    int displayIndex = -1);
 
     void Destroy();
 

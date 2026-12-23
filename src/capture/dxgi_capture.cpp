@@ -923,14 +923,15 @@ bool DxgiCapture::SaveFrameToPng(const char* filepath) {
 
 bool DxgiCapture::CaptureScreenToFile(const char* filepath, bool captureCursor,
                                       int cropX, int cropY, int cropW, int cropH,
-                                      int format, int quality, bool copyToClipboard) {
+                                      int format, int quality, bool copyToClipboard,
+                                      int displayIndex) {
     if (!filepath || !filepath[0]) return false;
 
-    // Fast DXGI GPU capture path for full primary-monitor screenshots (supports exclusive-fullscreen & HDR/10-bit)
+    // Fast DXGI GPU capture path for full-monitor screenshots (supports exclusive-fullscreen & HDR/10-bit)
     if (cropW <= 0 || cropH <= 0) {
         DxgiCapture dxgi;
         dxgi.SetCaptureCursor(captureCursor);
-        if (dxgi.Init(-1)) {
+        if (dxgi.Init(displayIndex)) {
             bool gotFrame = false;
             for (int attempt = 0; attempt < 15; ++attempt) {
                 CaptureStatus st = dxgi.AcquireFrame(40);

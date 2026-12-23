@@ -22,6 +22,7 @@ enum class CaptureSource {
 
 struct RecorderSettings {
     CaptureSource source = CaptureSource::Display;
+    int monitorIndex = -1; // -1 = Primary display, 0..N = specific display from EnumerateDisplays()
     HWND targetWindow = nullptr;
     int width = 0;  // 0 = Native capture resolution
     int height = 0; // 0 = Native capture resolution

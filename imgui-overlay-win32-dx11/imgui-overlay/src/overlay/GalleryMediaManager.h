@@ -47,6 +47,7 @@ public:
     int    GetWidth() const { return m_width; }
     int    GetHeight() const { return m_height; }
     int    GetAudioTrackCount() const { return (int)m_audioTracks.size(); }
+    bool   IsUsingHwDecode() const { return m_usingHwDecode; }
     const std::string& GetCurrentFile() const { return m_currentFile; }
 
 private:
@@ -60,6 +61,7 @@ private:
     };
 
     void DecodeNextFrame();
+    void UploadFrameToTexture(void* avFrame);
     void ProcessAudioPacket(void* pkt);
     void FlushMixedAudio(bool forceAll);
     void InitAudioDevice();
@@ -91,11 +93,15 @@ private:
     // FFmpeg & Win32 internal states
     void* m_fmtCtx = nullptr;
     void* m_codecCtx = nullptr;
+    void* m_hwDeviceCtx = nullptr;
     void* m_swsCtx = nullptr;
+    int   m_swsSrcPixFmt = -1;
     void* m_frame = nullptr;
+    void* m_swFrame = nullptr;
     void* m_bufferedFrame = nullptr;
     void* m_rgbFrame = nullptr;
     void* m_pkt = nullptr;
+    bool  m_usingHwDecode = false;
     int   m_videoStreamIdx = -1;
     double m_videoTimeBase = 0.0;
     double m_videoStartPtsSec = 0.0;

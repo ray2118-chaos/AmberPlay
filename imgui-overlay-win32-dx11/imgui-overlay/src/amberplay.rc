@@ -6,8 +6,8 @@
 104 ICON "../assets/icons/tray_paused.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,0,3,0
+PRODUCTVERSION 1,0,3,0
 FILEFLAGSMASK 0x3fL
 FILEOS 0x40004L
 FILETYPE 0x1L
@@ -18,11 +18,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "reyansh"
             VALUE "FileDescription",  "AmberPlay"
-            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "FileVersion",      "1.0.3.0"
             VALUE "InternalName",     "AmberPlay"
             VALUE "OriginalFilename", "AmberPlay.exe"
             VALUE "ProductName",      "AmberPlay"
-            VALUE "ProductVersion",   "1.0.0.0"
+            VALUE "ProductVersion",   "1.0.3.0"
         END
     END
     BLOCK "VarFileInfo"

@@ -105,7 +105,7 @@ int main() {
     // 5. Save Screenshot Verification
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string outPng = std::string(userProfile) + "\\Videos\\Captures\\test_wgc_window_capture.png";
+    std::string outPng = std::string(userProfile) + "\\Videos\\AmberPlay\\test_wgc_window_capture.png";
 
     if (wgc.SaveFrameToPng(outPng.c_str())) {
         std::cout << "[PASS] Target window screenshot saved to: " << outPng << std::endl;
@@ -134,7 +134,7 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
 
-        std::string monPng = std::string(userProfile) + "\\Videos\\Captures\\test_wgc_monitor_capture.png";
+        std::string monPng = std::string(userProfile) + "\\Videos\\AmberPlay\\test_wgc_monitor_capture.png";
         if (wgcMon.SaveFrameToPng(monPng.c_str())) {
             std::cout << "[PASS] WGC Monitor screenshot saved to: " << monPng << std::endl;
         }

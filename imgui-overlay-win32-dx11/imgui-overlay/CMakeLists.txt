@@ -65,13 +65,16 @@ endif()
 if(WIN32)
     add_executable(overlay WIN32
         src/main_win32_dx11.cpp
+        src/platform/Hotkeys.cpp
+        src/platform/TrayMenu.cpp
+        src/platform/UpdateChecker.cpp
         src/amberplay.rc
         ${IMGUI_SOURCES}
         ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
         ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp
     )
-    target_include_directories(overlay PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends ${FFMPEG_INCLUDE_DIRS})
-    target_link_libraries(overlay PRIVATE overlay_app gsr_core d3d11 dxgi d3dcompiler windowscodecs ${FFMPEG_LIBRARIES})
+    target_include_directories(overlay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${IMGUI_DIR} ${IMGUI_DIR}/backends ${FFMPEG_INCLUDE_DIRS})
+    target_link_libraries(overlay PRIVATE overlay_app gsr_core d3d11 dxgi d3dcompiler windowscodecs winhttp ${FFMPEG_LIBRARIES})
     set_target_properties(overlay PROPERTIES OUTPUT_NAME "AmberPlay")
     if(MSVC)
         # Delay-load FFmpeg DLLs so AmberPlay doesn't map unused codec pages before capture/playback

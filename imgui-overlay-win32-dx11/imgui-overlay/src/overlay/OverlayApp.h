@@ -29,7 +29,7 @@ enum SelectId
     SEL_NONE = 0,
     SEL_THEME = 1, SEL_HUDALIGN, SEL_PRESET,
     SEL_RES, SEL_CODEC, SEL_FPS, SEL_SEGTIME_UNIT, SEL_SEGSIZE_UNIT,
-    SEL_CAPSOURCE, SEL_WINDOWTARGET, SEL_RATECONTROL,
+    SEL_CAPSOURCE, SEL_MONITOR, SEL_WINDOWTARGET, SEL_RATECONTROL,
     SEL_CONTAINER, SEL_COLORRANGE, SEL_AUDIOCODEC,
     SEL_IMGFORMAT, SEL_IMGCAPMODE, SEL_AUTOSEGMENT,
     SEL_TRACKSRC1, SEL_TRACKSRC2, SEL_TRACKSRC3, SEL_TRACKSRC4, SEL_TRACKSRC5, SEL_TRACKSRC6
@@ -76,12 +76,21 @@ struct IOverlayHost
     virtual void OpenFileLocation(uint64_t itemId)               { (void)itemId; }
     virtual void DeleteGalleryItem(uint64_t itemId)              { (void)itemId; }
     virtual void RefreshWindowList()                             {}
+    virtual void RefreshMonitorList()                            {}
+    virtual void CheckForUpdates()                               {}
+    virtual void OpenReleasesPage()                              {}
 };
 
 struct WindowEntry
 {
     uint64_t hwnd = 0;
     std::string title;
+};
+
+struct MonitorEntry
+{
+    int index = -1; // -1 = Primary, 0..N = specific display
+    std::string label;
 };
 
 // ---------------------------------------------------------------------------
@@ -119,9 +128,12 @@ public:
     void RefreshAudioSources();
     void SetWindowList(const std::vector<WindowEntry>& windows);
     void RefreshWindowList();
+    void SetMonitorList(const std::vector<MonitorEntry>& monitors);
+    void RefreshMonitorList();
+    void SetUpdateCheckResult(bool available, const std::string& latestTag, const std::string& statusMsg);
     void PostNotifyFromWorker(const char* message, NotifIcon icon = NotifIcon::Record);
     void PostGalleryScanFromWorker();
-    bool HasPendingWorkerItems() { std::lock_guard<std::mutex> lock(pendingMutex); return !pendingNotifs.empty() || pendingGalleryScan; }
+    bool HasPendingWorkerItems() { std::lock_guard<std::mutex> lock(pendingMutex); return !pendingNotifs.empty() || pendingGalleryScan || pendingUpdateResult; }
     void SaveConfig();
     void LoadConfig();
 
@@ -155,6 +167,17 @@ public:
     std::vector<std::string> windowNames;
     std::vector<SelectOption> windowOptions;
     int    windowSelectIdx = 0;
+
+    std::vector<MonitorEntry> monitorList;
+    std::vector<SelectOption> monitorOptions;
+    int    monitorSelectIdx = 0;
+
+    // Update checker state (General -> About & Updates)
+    std::string updateStatusText;
+    std::string latestReleaseTag;
+    bool   updateCheckInProgress = false;
+    bool   updateAvailable = false;
+
     VideoConfig videoConfig;
     ImageConfig imageConfig;
     HudConfig   hudConfig;
@@ -198,6 +221,10 @@ private:
     std::mutex pendingMutex;
     std::vector<PendingNotif> pendingNotifs;
     bool pendingGalleryScan = false;
+    bool pendingUpdateResult = false;
+    bool pendingUpdateAvailable = false;
+    std::string pendingUpdateTag;
+    std::string pendingUpdateMsg;
 
 public:
     // ---- UI transient state (public for tooling/tests) ----

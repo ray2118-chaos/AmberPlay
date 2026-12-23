@@ -199,6 +199,14 @@ void OverlayApp::RenderSelectPopups(ImVec2 ws)
         dynamicWinOpts = &fallbackWinOpt;
         dynamicWinCount = 1;
     }
+    const SelectOption* dynamicMonOpts = monitorOptions.empty() ? nullptr : monitorOptions.data();
+    int dynamicMonCount = (int)monitorOptions.size();
+    static const SelectOption fallbackMonOpt = { "Primary Display (Auto)", -1 };
+    if (dynamicMonCount == 0)
+    {
+        dynamicMonOpts = &fallbackMonOpt;
+        dynamicMonCount = 1;
+    }
 
     int clicked = -1;
     switch (selPopup.which)
@@ -221,6 +229,7 @@ void OverlayApp::RenderSelectPopups(ImVec2 ws)
     case SEL_SEGTIME_UNIT:clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), timeUnitOpts, 3, videoConfig.segTimeUnit, &selPopup, pal.Accent, 13.0f); break;
     case SEL_SEGSIZE_UNIT:clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), sizeUnitOpts, 2, videoConfig.segSizeUnit, &selPopup, pal.Accent, 13.0f); break;
     case SEL_CAPSOURCE:   clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), capSourceOpts, 2, (int)videoConfig.captureSource, &selPopup, pal.Accent, 12.5f); break;
+    case SEL_MONITOR:     clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), dynamicMonOpts, dynamicMonCount, videoConfig.monitorIndex, &selPopup, pal.Accent, 12.0f); break;
     case SEL_WINDOWTARGET:clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), dynamicWinOpts, dynamicWinCount, windowSelectIdx, &selPopup, pal.Accent, 12.0f); break;
     case SEL_RATECONTROL: clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), rateControlOpts, 3, (int)videoConfig.rateControl, &selPopup, pal.Accent, 12.5f); break;
     case SEL_CONTAINER:   clicked = DrawSelectPopup(ImGui::GetBackgroundDrawList(), containerOpts, 5, (int)videoConfig.containerType, &selPopup, pal.Accent, 12.5f); break;
@@ -309,9 +318,15 @@ void OverlayApp::RenderSelectPopups(ImVec2 ws)
     case SEL_CAPSOURCE:
         videoConfig.captureSource = (CaptureSourceType)clicked;
         if (videoConfig.captureSource == CaptureSourceType::Window)
-        {
             RefreshWindowList();
-        }
+        else
+            RefreshMonitorList();
+        if (host) host->SetVideoConfig(videoConfig);
+        break;
+    case SEL_MONITOR:
+        monitorSelectIdx = clicked;
+        if (clicked >= 0 && clicked < (int)monitorList.size())
+            videoConfig.monitorIndex = monitorList[clicked].index;
         if (host) host->SetVideoConfig(videoConfig);
         break;
     case SEL_WINDOWTARGET:

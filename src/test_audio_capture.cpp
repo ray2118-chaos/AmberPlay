@@ -53,7 +53,7 @@ int main() {
     // 4. Prepare Output File (.aac)
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string aacPath = std::string(userProfile) + "\\Videos\\Captures\\test_audio_capture.aac";
+    std::string aacPath = std::string(userProfile) + "\\Videos\\AmberPlay\\test_audio_capture.aac";
 
     std::ofstream outFile(aacPath, std::ios::binary);
     if (!outFile.is_open()) {

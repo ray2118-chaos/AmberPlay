@@ -147,7 +147,7 @@ bool Recorder::Start(const RecorderSettings& settings, const std::string& filena
         capH = m_wgcCapture.GetHeight();
         capFps = m_settings.fps > 0 ? m_settings.fps : 60;
     } else {
-        if (!m_capture.Init(-1)) {
+        if (!m_capture.Init(m_settings.monitorIndex)) {
             std::cout << "[Recorder] Note: DXGI Desktop Duplication unavailable (" << m_capture.GetInitError()
                       << "). Falling back to Windows.Graphics.Capture Display engine..." << std::endl;
             m_wgcCapture.SetBorderRequired(false);
@@ -525,7 +525,7 @@ bool Recorder::StartReplayBuffer(const RecorderSettings& settings, int replayBuf
         capH = m_wgcCapture.GetHeight();
         capFps = m_settings.fps > 0 ? m_settings.fps : 60;
     } else {
-        if (!m_capture.Init(-1)) {
+        if (!m_capture.Init(m_settings.monitorIndex)) {
             std::cout << "[Recorder] Note: DXGI Desktop Duplication unavailable (" << m_capture.GetInitError()
                       << "). Falling back to Windows.Graphics.Capture Display engine for Replay Buffer..." << std::endl;
             m_wgcCapture.SetBorderRequired(false);

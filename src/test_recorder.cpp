@@ -11,7 +11,7 @@ int main() {
 
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string mp4Path = std::string(userProfile) + "\\Videos\\Captures\\test_final_recording.mp4";
+    std::string mp4Path = std::string(userProfile) + "\\Videos\\AmberPlay\\test_final_recording.mp4";
 
     gsr::RecorderSettings settings{};
     settings.width = 1920;

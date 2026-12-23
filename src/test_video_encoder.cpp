@@ -61,7 +61,7 @@ int main() {
     // Prepare raw HEVC output file
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string h265Path = std::string(userProfile) + "\\Videos\\Captures\\test_live_144hz_hevc.h265";
+    std::string h265Path = std::string(userProfile) + "\\Videos\\AmberPlay\\test_live_144hz_hevc.h265";
 
     std::ofstream outFile(h265Path, std::ios::binary);
     if (!outFile.is_open()) {

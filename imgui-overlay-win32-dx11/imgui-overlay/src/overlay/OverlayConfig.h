@@ -9,6 +9,8 @@
 #include <vector>
 #include <cstdint>
 
+#define AMBERPLAY_VERSION "1.0.3"
+
 namespace ov {
 
 enum class View     { Main, Settings, General, Shortcuts, Recordings, Hud, Audio, Video, Image, Gallery };
@@ -63,11 +65,13 @@ struct GeneralPrefs
     bool notifications    = true;
     bool captureCursor    = true;
     bool excludeOverlay   = true;
+    bool gameSubfolders   = false;
 };
 
 struct VideoConfig
 {
     CaptureSourceType captureSource = CaptureSourceType::Display;
+    int            monitorIndex = -1; // -1 = Primary display, 0..N = specific display
     char           targetWindowName[128] = "";
     uint64_t       targetWindowHwnd = 0;
     Quality        preset        = Quality::High;

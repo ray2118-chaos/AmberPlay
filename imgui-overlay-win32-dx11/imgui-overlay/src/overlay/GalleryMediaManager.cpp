@@ -24,6 +24,17 @@ extern "C" {
 #include <libavutil/time.h>
 #include <libavutil/opt.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/hwcontext.h>
+}
+
+static enum AVPixelFormat GetD3D11HwFormat(AVCodecContext* /*ctx*/, const enum AVPixelFormat* pix_fmts)
+{
+    for (const enum AVPixelFormat* p = pix_fmts; *p != AV_PIX_FMT_NONE; ++p)
+    {
+        if (*p == AV_PIX_FMT_D3D11)
+            return *p;
+    }
+    return pix_fmts[0];
 }
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -751,6 +762,7 @@ void InOverlayVideoPlayer::Close()
     if (m_texture) { m_texture->Release(); m_texture = nullptr; }
 
     if (m_swsCtx) { sws_freeContext((SwsContext*)m_swsCtx); m_swsCtx = nullptr; }
+    m_swsSrcPixFmt = -1;
     for (auto& tr : m_audioTracks)
     {
         if (tr.swrCtx) swr_free((SwrContext**)&tr.swrCtx);
@@ -760,12 +772,15 @@ void InOverlayVideoPlayer::Close()
     m_audioTracks.clear();
 
     if (m_frame) { AVFrame* f = (AVFrame*)m_frame; av_frame_free(&f); m_frame = nullptr; }
+    if (m_swFrame) { AVFrame* f = (AVFrame*)m_swFrame; av_frame_free(&f); m_swFrame = nullptr; }
     if (m_bufferedFrame) { AVFrame* f = (AVFrame*)m_bufferedFrame; av_frame_free(&f); m_bufferedFrame = nullptr; }
     if (m_rgbFrame) { AVFrame* f = (AVFrame*)m_rgbFrame; av_frame_free(&f); m_rgbFrame = nullptr; }
     if (m_pkt) { AVPacket* p = (AVPacket*)m_pkt; av_packet_free(&p); m_pkt = nullptr; }
 
     if (m_codecCtx) { AVCodecContext* c = (AVCodecContext*)m_codecCtx; avcodec_free_context(&c); m_codecCtx = nullptr; }
+    if (m_hwDeviceCtx) { AVBufferRef* hr = (AVBufferRef*)m_hwDeviceCtx; av_buffer_unref(&hr); m_hwDeviceCtx = nullptr; }
     if (m_fmtCtx) { AVFormatContext* fc = (AVFormatContext*)m_fmtCtx; avformat_close_input(&fc); m_fmtCtx = nullptr; }
+    m_usingHwDecode = false;
 
     m_videoStreamIdx = -1;
     m_rgbBuffer.clear();
@@ -812,13 +827,52 @@ bool InOverlayVideoPlayer::Open(const std::string& filePath, ID3D11Device* devic
         Close();
         return false;
     }
-    codecCtx->thread_count = 0; // auto multi-threaded decode for smooth playback & fast seeking
-    codecCtx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    // Try hardware-accelerated D3D11VA decoding first (falls back seamlessly to multi-threaded CPU decoding)
+    bool supportsD3D11 = false;
+    for (int i = 0; ; ++i)
+    {
+        const AVCodecHWConfig* cfg = avcodec_get_hw_config(codec, i);
+        if (!cfg) break;
+        if ((cfg->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && cfg->device_type == AV_HWDEVICE_TYPE_D3D11VA)
+        {
+            supportsD3D11 = true;
+            break;
+        }
+    }
+    if (supportsD3D11)
+    {
+        AVBufferRef* hwDev = nullptr;
+        if (av_hwdevice_ctx_create(&hwDev, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) >= 0 && hwDev)
+        {
+            codecCtx->hw_device_ctx = av_buffer_ref(hwDev);
+            codecCtx->get_format = GetD3D11HwFormat;
+            m_hwDeviceCtx = hwDev;
+            m_usingHwDecode = true;
+        }
+    }
+    if (!m_usingHwDecode)
+    {
+        codecCtx->thread_count = 0; // auto multi-threaded decode for smooth CPU fallback
+        codecCtx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    }
     if (avcodec_open2(codecCtx, codec, nullptr) < 0)
     {
-        avcodec_free_context(&codecCtx);
-        Close();
-        return false;
+        // Retry without D3D11VA if driver rejects the codec/profile
+        if (m_usingHwDecode)
+        {
+            if (codecCtx->hw_device_ctx) av_buffer_unref(&codecCtx->hw_device_ctx);
+            if (m_hwDeviceCtx) { AVBufferRef* hr = (AVBufferRef*)m_hwDeviceCtx; av_buffer_unref(&hr); m_hwDeviceCtx = nullptr; }
+            codecCtx->get_format = nullptr;
+            m_usingHwDecode = false;
+            codecCtx->thread_count = 0;
+            codecCtx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+        }
+        if (avcodec_open2(codecCtx, codec, nullptr) < 0)
+        {
+            avcodec_free_context(&codecCtx);
+            Close();
+            return false;
+        }
     }
     m_codecCtx = codecCtx;
 
@@ -904,13 +958,12 @@ bool InOverlayVideoPlayer::Open(const std::string& filePath, ID3D11Device* devic
         return false;
     }
 
-    m_swsCtx = sws_getContext(m_width, m_height, codecCtx->pix_fmt,
-                              m_width, m_height, AV_PIX_FMT_RGBA,
-                              SWS_BILINEAR, nullptr, nullptr, nullptr);
-    if (!m_swsCtx) { Close(); return false; }
-    ConfigureSwsColorSpace((SwsContext*)m_swsCtx, codecCtx);
+    // Lazy-init sws context on first uploaded frame so D3D11VA (NV12/P010) and SW formats both match automatically
+    m_swsCtx = nullptr;
+    m_swsSrcPixFmt = -1;
 
     m_frame = av_frame_alloc();
+    m_swFrame = av_frame_alloc();
     m_bufferedFrame = av_frame_alloc();
     m_rgbFrame = av_frame_alloc();
     m_pkt = av_packet_alloc();
@@ -975,9 +1028,7 @@ void InOverlayVideoPlayer::Seek(double targetSec)
     AVFormatContext* fmtCtx = (AVFormatContext*)m_fmtCtx;
     AVCodecContext* codecCtx = (AVCodecContext*)m_codecCtx;
     AVFrame* frame = (AVFrame*)m_frame;
-    AVFrame* rgbFrame = (AVFrame*)m_rgbFrame;
     AVPacket* pkt = (AVPacket*)m_pkt;
-    SwsContext* sws = (SwsContext*)m_swsCtx;
 
     // Seek cleanly to the preceding keyframe (no AVSEEK_FLAG_ANY — avoids 1-2s stalls & corrupt frames)
     int64_t targetTs = (int64_t)((m_currentTime + m_videoStartPtsSec) / m_videoTimeBase);
@@ -1035,22 +1086,8 @@ void InOverlayVideoPlayer::Seek(double targetSec)
         else break;
     }
 
-    if (gotFrame && sws && m_texture && m_context)
-    {
-        sws_scale(sws, frame->data, frame->linesize, 0, m_height,
-                  rgbFrame->data, rgbFrame->linesize);
-
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_context->Map(m_texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-        {
-            uint8_t* dst = (uint8_t*)mapped.pData;
-            uint8_t* src = rgbFrame->data[0];
-            int rowBytes = m_width * 4;
-            for (int y = 0; y < m_height; ++y)
-                memcpy(dst + (size_t)y * mapped.RowPitch, src + (size_t)y * rgbFrame->linesize[0], rowBytes);
-            m_context->Unmap(m_texture, 0);
-        }
-    }
+    if (gotFrame)
+        UploadFrameToTexture(frame);
 
     m_lastClock = std::chrono::steady_clock::now();
     if (m_hWaveOut)
@@ -1061,6 +1098,52 @@ void InOverlayVideoPlayer::Seek(double targetSec)
     }
 }
 
+void InOverlayVideoPlayer::UploadFrameToTexture(void* avFramePtr)
+{
+    if (!avFramePtr || !m_texture || !m_context || !m_rgbFrame) return;
+    AVFrame* srcFrame = (AVFrame*)avFramePtr;
+    AVFrame* useFrame = srcFrame;
+
+    if (srcFrame->format == AV_PIX_FMT_D3D11 && m_swFrame)
+    {
+        AVFrame* swFrame = (AVFrame*)m_swFrame;
+        av_frame_unref(swFrame);
+        if (av_hwframe_transfer_data(swFrame, srcFrame, 0) < 0)
+            return;
+        av_frame_copy_props(swFrame, srcFrame);
+        useFrame = swFrame;
+    }
+
+    int pixFmt = useFrame->format;
+    if (pixFmt < 0) return;
+
+    if (!m_swsCtx || m_swsSrcPixFmt != pixFmt)
+    {
+        if (m_swsCtx) { sws_freeContext((SwsContext*)m_swsCtx); m_swsCtx = nullptr; }
+        m_swsCtx = sws_getContext(m_width, m_height, (AVPixelFormat)pixFmt,
+                                  m_width, m_height, AV_PIX_FMT_RGBA,
+                                  SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (!m_swsCtx) return;
+        m_swsSrcPixFmt = pixFmt;
+        ConfigureSwsColorSpace((SwsContext*)m_swsCtx, (AVCodecContext*)m_codecCtx);
+    }
+
+    AVFrame* rgbFrame = (AVFrame*)m_rgbFrame;
+    sws_scale((SwsContext*)m_swsCtx, useFrame->data, useFrame->linesize, 0, m_height,
+              rgbFrame->data, rgbFrame->linesize);
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(m_context->Map(m_texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    {
+        uint8_t* dst = (uint8_t*)mapped.pData;
+        uint8_t* src = rgbFrame->data[0];
+        int rowBytes = m_width * 4;
+        for (int y = 0; y < m_height; ++y)
+            memcpy(dst + (size_t)y * mapped.RowPitch, src + (size_t)y * rgbFrame->linesize[0], rowBytes);
+        m_context->Unmap(m_texture, 0);
+    }
+}
+
 void InOverlayVideoPlayer::DecodeNextFrame()
 {
     if (!m_isOpen || !m_fmtCtx || !m_codecCtx) return;
@@ -1068,9 +1151,7 @@ void InOverlayVideoPlayer::DecodeNextFrame()
     AVFormatContext* fmtCtx = (AVFormatContext*)m_fmtCtx;
     AVCodecContext* codecCtx = (AVCodecContext*)m_codecCtx;
     AVFrame* frame = (AVFrame*)m_frame;
-    AVFrame* rgbFrame = (AVFrame*)m_rgbFrame;
     AVPacket* pkt = (AVPacket*)m_pkt;
-    SwsContext* sws = (SwsContext*)m_swsCtx;
 
     bool gotFrame = false;
     for (int attempts = 0; attempts < 60; ++attempts)
@@ -1092,22 +1173,8 @@ void InOverlayVideoPlayer::DecodeNextFrame()
         else break;
     }
 
-    if (gotFrame && sws && m_texture && m_context)
-    {
-        sws_scale(sws, frame->data, frame->linesize, 0, m_height,
-                  rgbFrame->data, rgbFrame->linesize);
-
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(m_context->Map(m_texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-        {
-            uint8_t* dst = (uint8_t*)mapped.pData;
-            uint8_t* src = rgbFrame->data[0];
-            int rowBytes = m_width * 4;
-            for (int y = 0; y < m_height; ++y)
-                memcpy(dst + (size_t)y * mapped.RowPitch, src + (size_t)y * rgbFrame->linesize[0], rowBytes);
-            m_context->Unmap(m_texture, 0);
-        }
-    }
+    if (gotFrame)
+        UploadFrameToTexture(frame);
 }
 
 void InOverlayVideoPlayer::Update()
@@ -1126,30 +1193,13 @@ void InOverlayVideoPlayer::Update()
     AVCodecContext* vCtx = (AVCodecContext*)m_codecCtx;
     AVPacket* pkt = (AVPacket*)m_pkt;
     AVFrame* bufferedFrame = (AVFrame*)m_bufferedFrame;
-    SwsContext* sws = (SwsContext*)m_swsCtx;
-    AVFrame* rgbFrame = (AVFrame*)m_rgbFrame;
 
     int packetReads = 0;
     while (packetReads < 96)
     {
         if (m_hasBufferedVideoFrame && m_currentTime >= m_nextVideoPts)
         {
-            if (sws && m_texture && m_context)
-            {
-                sws_scale(sws, bufferedFrame->data, bufferedFrame->linesize, 0, m_height,
-                          rgbFrame->data, rgbFrame->linesize);
-
-                D3D11_MAPPED_SUBRESOURCE mapped{};
-                if (SUCCEEDED(m_context->Map(m_texture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-                {
-                    uint8_t* dst = (uint8_t*)mapped.pData;
-                    uint8_t* src = rgbFrame->data[0];
-                    int rowBytes = m_width * 4;
-                    for (int y = 0; y < m_height; ++y)
-                        memcpy(dst + (size_t)y * mapped.RowPitch, src + (size_t)y * rgbFrame->linesize[0], rowBytes);
-                    m_context->Unmap(m_texture, 0);
-                }
-            }
+            UploadFrameToTexture(bufferedFrame);
             m_hasBufferedVideoFrame = false;
         }
 

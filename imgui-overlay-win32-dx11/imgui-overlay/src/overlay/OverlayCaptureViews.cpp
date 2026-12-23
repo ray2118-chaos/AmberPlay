@@ -620,6 +620,43 @@ void OverlayApp::SubVideo(float contentW)
         if (c && selectGuard == SEL_CAPSOURCE) { selectGuard = 0; selPopup.open = false; }
         y += rowH + S(16.0f);
 
+        if (videoConfig.captureSource == CaptureSourceType::Display)
+        {
+            float btnW = S(80.0f);
+            float gap = S(8.0f);
+            float monCtrlW = ctrlW - btnW - gap;
+
+            float monLabelY = y + (rowH - S(LineH(13.5f))) * 0.5f;
+            DrawText(dl, ImVec2(origin.x, monLabelY + (S(LineH(13.5f)) - S(13.5f * 1.21f)) * 0.5f),
+                     "Display:", 13.5f, pal.TextCf);
+
+            const SelectOption* dynamicMonOpts = monitorOptions.empty() ? nullptr : monitorOptions.data();
+            int dynamicMonCount = (int)monitorOptions.size();
+            static const SelectOption fallbackMonOpt = { "Primary Display (Auto)", -1 };
+            if (dynamicMonCount == 0) { dynamicMonOpts = &fallbackMonOpt; dynamicMonCount = 1; }
+
+            bool cm = SelectControl("selMonitor", ImVec2(origin.x + labelW, y), ImVec2(monCtrlW, rowH),
+                                    dynamicMonOpts, dynamicMonCount, videoConfig.monitorIndex, &selPopup, SEL_MONITOR,
+                                    pal.Accent, pal.Accent, 12.0f, !Locked());
+            if (cm && selectGuard == SEL_MONITOR) { selectGuard = 0; selPopup.open = false; }
+
+            ImVec2 refPos(origin.x + labelW + monCtrlW + gap, y);
+            dl->AddRectFilled(refPos, ImVec2(refPos.x + btnW, refPos.y + rowH), pal.TileBg2);
+            CrispBorder(dl, refPos, ImVec2(btnW, rowH), S(1.0f), pal.BorderDark);
+            ImGui::SetCursorScreenPos(refPos);
+            if (ImGui::InvisibleButton("btnRefMonitors", ImVec2(btnW, rowH)) && !Locked())
+            {
+                RefreshMonitorList();
+            }
+            bool hovRef = ImGui::IsItemHovered() && !Locked();
+            if (hovRef)
+                CrispBorder(dl, refPos, ImVec2(btnW, rowH), S(1.5f), pal.Accent);
+            DrawTextIn(dl, refPos, ImVec2(refPos.x + btnW, refPos.y + rowH),
+                       "Refresh", 12.5f, hovRef ? pal.Accent : pal.TextCf, ImVec2(0.5f, 0.5f), 600);
+
+            y += rowH + S(16.0f);
+        }
+
         if (videoConfig.captureSource == CaptureSourceType::Window)
         {
             float btnW = S(80.0f);

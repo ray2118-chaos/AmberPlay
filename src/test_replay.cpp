@@ -28,7 +28,7 @@ int main() {
 
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string testReplayPath = std::string(userProfile) + "\\Videos\\Captures\\test_replay_clip.mp4";
+    std::string testReplayPath = std::string(userProfile) + "\\Videos\\AmberPlay\\test_replay_clip.mp4";
 
     // Clean up previous test file if exists
     if (std::filesystem::exists(testReplayPath)) {

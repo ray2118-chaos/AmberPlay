@@ -106,6 +106,7 @@ void OverlayApp::SaveConfig()
     fprintf(f, "notifications=%d\n", generalPrefs.notifications ? 1 : 0);
     fprintf(f, "captureCursor=%d\n", generalPrefs.captureCursor ? 1 : 0);
     fprintf(f, "excludeOverlay=%d\n", generalPrefs.excludeOverlay ? 1 : 0);
+    fprintf(f, "gameSubfolders=%d\n", generalPrefs.gameSubfolders ? 1 : 0);
 
     fprintf(f, "\n[Recordings]\n");
     fprintf(f, "videoPath=%s\n", cleanIni(videoPath).c_str());
@@ -113,6 +114,7 @@ void OverlayApp::SaveConfig()
 
     fprintf(f, "\n[Video]\n");
     fprintf(f, "captureSource=%d\n", (int)videoConfig.captureSource);
+    fprintf(f, "monitorIndex=%d\n", videoConfig.monitorIndex);
     fprintf(f, "targetWindowName=%s\n", cleanIni(videoConfig.targetWindowName).c_str());
     fprintf(f, "rateControl=%d\n", (int)videoConfig.rateControl);
     fprintf(f, "cqpQp=%d\n", videoConfig.cqpQp);
@@ -225,6 +227,7 @@ void OverlayApp::LoadConfig()
             else if (strcmp(key, "notifications") == 0) generalPrefs.notifications = (atoi(val) != 0);
             else if (strcmp(key, "captureCursor") == 0) generalPrefs.captureCursor = (atoi(val) != 0);
             else if (strcmp(key, "excludeOverlay") == 0) generalPrefs.excludeOverlay = (atoi(val) != 0);
+            else if (strcmp(key, "gameSubfolders") == 0) generalPrefs.gameSubfolders = (atoi(val) != 0);
         }
         else if (strcmp(currentSection, "Recordings") == 0)
         {
@@ -260,6 +263,7 @@ void OverlayApp::LoadConfig()
             else if (strcmp(key, "segSizeValue") == 0) videoConfig.segSizeValue = std::max(1, atoi(val));
             else if (strcmp(key, "segSizeUnit") == 0) videoConfig.segSizeUnit = std::clamp(atoi(val), 0, 1);
             else if (strcmp(key, "captureSource") == 0) videoConfig.captureSource = (CaptureSourceType)std::clamp(atoi(val), 0, 1);
+            else if (strcmp(key, "monitorIndex") == 0) videoConfig.monitorIndex = std::clamp(atoi(val), -1, 16);
             else if (strcmp(key, "targetWindowName") == 0 && val[0] != '\0') snprintf(videoConfig.targetWindowName, sizeof(videoConfig.targetWindowName), "%s", val);
             else if (strcmp(key, "rateControl") == 0) videoConfig.rateControl = (RateControlMode)std::clamp(atoi(val), 0, 2);
             else if (strcmp(key, "cqpQp") == 0) videoConfig.cqpQp = std::clamp(atoi(val), 14, 34);
@@ -472,8 +476,10 @@ void OverlayApp::ScanGalleryDirectory(const char* dirPath)
     };
     std::vector<FoundFile> files;
 
-    for (const auto& entry : std::filesystem::directory_iterator(targetPath, ec))
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(
+             targetPath, std::filesystem::directory_options::skip_permission_denied, ec))
     {
+        if (ec) { ec.clear(); continue; }
         if (entry.is_regular_file())
         {
             std::string ext = entry.path().extension().u8string();
@@ -498,7 +504,11 @@ void OverlayApp::ScanGalleryDirectory(const char* dirPath)
         GalleryItem it{};
         it.id = idCounter++;
         it.isVideo = f.isVideo;
-        snprintf(it.app, sizeof(it.app), "Capture");
+        std::filesystem::path parentDir = f.path.parent_path();
+        std::string appLabel = "Capture";
+        if (parentDir != targetPath && !parentDir.filename().empty())
+            appLabel = parentDir.filename().u8string();
+        snprintf(it.app, sizeof(it.app), "%s", appLabel.c_str());
         snprintf(it.title, sizeof(it.title), "%s", f.path.filename().u8string().c_str());
         it.filePath = f.path.u8string();
         snprintf(it.resolution, sizeof(it.resolution), "1920x1080");
@@ -574,20 +584,37 @@ void OverlayApp::Render(float tSec)
     ImVec2 ws = io.DisplaySize;
     pal = MakePalette(theme);
 
-    // Drain thread-safe notifications & gallery rescans queued from background workers
+    // Drain thread-safe notifications, gallery rescans, and update check results from background workers
     {
         std::vector<PendingNotif> notifs;
         bool needScan = false;
+        bool gotUpdate = false, updAvail = false;
+        std::string updTag, updMsg;
         {
             std::lock_guard<std::mutex> lock(pendingMutex);
             notifs.swap(pendingNotifs);
             needScan = pendingGalleryScan;
             pendingGalleryScan = false;
+            if (pendingUpdateResult)
+            {
+                gotUpdate = true;
+                updAvail = pendingUpdateAvailable;
+                updTag = std::move(pendingUpdateTag);
+                updMsg = std::move(pendingUpdateMsg);
+                pendingUpdateResult = false;
+            }
         }
         for (const auto& n : notifs)
             EnqueueNotification(n.msg.c_str(), n.icon);
         if (needScan)
             ScanGalleryDirectory();
+        if (gotUpdate)
+        {
+            updateCheckInProgress = false;
+            updateAvailable = updAvail;
+            latestReleaseTag = std::move(updTag);
+            updateStatusText = std::move(updMsg);
+        }
     }
 
     if (isRecording && !isPaused) recordingSeconds += io.DeltaTime;
@@ -602,8 +629,10 @@ void OverlayApp::Render(float tSec)
         if (videoPath[0] != '\0' && std::filesystem::exists(vp, ec))
         {
             size_t diskCount = 0;
-            for (const auto& entry : std::filesystem::directory_iterator(vp, ec))
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                     vp, std::filesystem::directory_options::skip_permission_denied, ec))
             {
+                if (ec) { ec.clear(); continue; }
                 if (!entry.is_regular_file()) continue;
                 std::string ext = entry.path().extension().u8string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)::tolower(c); });
@@ -899,23 +928,82 @@ void OverlayApp::SetWindowList(const std::vector<WindowEntry>& windows)
 
         if (videoConfig.targetWindowHwnd != 0 && windowList[i].hwnd == videoConfig.targetWindowHwnd)
             matchIdx = (int)i;
-        else if (matchIdx == -1 && videoConfig.targetWindowName[0] != '\0' && windowList[i].title == videoConfig.targetWindowName)
+        else if (matchIdx == -1 && videoConfig.targetWindowName[0] != '\0' &&
+                 _stricmp(windowList[i].title.c_str(), videoConfig.targetWindowName) == 0)
             matchIdx = (int)i;
+    }
+    // Secondary case-insensitive prefix/substring match for windows whose title changed slightly
+    if (matchIdx == -1 && videoConfig.targetWindowName[0] != '\0')
+    {
+        std::string saved = videoConfig.targetWindowName;
+        std::transform(saved.begin(), saved.end(), saved.begin(), [](unsigned char c) { return (char)::tolower(c); });
+        for (size_t i = 0; i < windowList.size(); i++)
+        {
+            std::string cur = windowList[i].title;
+            std::transform(cur.begin(), cur.end(), cur.begin(), [](unsigned char c) { return (char)::tolower(c); });
+            if (cur.find(saved) != std::string::npos || saved.find(cur) != std::string::npos)
+            {
+                matchIdx = (int)i;
+                break;
+            }
+        }
     }
 
     if (matchIdx >= 0)
+    {
         windowSelectIdx = matchIdx;
+        videoConfig.targetWindowHwnd = windowList[windowSelectIdx].hwnd;
+        snprintf(videoConfig.targetWindowName, sizeof(videoConfig.targetWindowName), "%s", windowList[windowSelectIdx].title.c_str());
+    }
     else
+    {
         windowSelectIdx = 0;
-
-    videoConfig.targetWindowHwnd = windowList[windowSelectIdx].hwnd;
-    snprintf(videoConfig.targetWindowName, sizeof(videoConfig.targetWindowName), "%s", windowList[windowSelectIdx].title.c_str());
+        videoConfig.targetWindowHwnd = 0; // Keep saved targetWindowName until the matching game/app launches!
+    }
 }
 
 void OverlayApp::RefreshWindowList()
 {
     if (host)
         host->RefreshWindowList();
+}
+
+void OverlayApp::SetMonitorList(const std::vector<MonitorEntry>& monitors)
+{
+    monitorList = monitors;
+    monitorOptions.clear();
+    if (monitorList.empty())
+    {
+        monitorList.push_back({ -1, "Primary Display (Auto)" });
+    }
+    monitorOptions.reserve(monitorList.size());
+    int matchIdx = 0;
+    for (size_t i = 0; i < monitorList.size(); ++i)
+    {
+        SelectOption opt;
+        opt.label = monitorList[i].label.c_str();
+        opt.value = monitorList[i].index;
+        monitorOptions.push_back(opt);
+        if (monitorList[i].index == videoConfig.monitorIndex)
+            matchIdx = (int)i;
+    }
+    monitorSelectIdx = matchIdx;
+    videoConfig.monitorIndex = monitorList[monitorSelectIdx].index;
+}
+
+void OverlayApp::RefreshMonitorList()
+{
+    if (host)
+        host->RefreshMonitorList();
+}
+
+void OverlayApp::SetUpdateCheckResult(bool available, const std::string& latestTag, const std::string& statusMsg)
+{
+    std::lock_guard<std::mutex> lock(pendingMutex);
+    pendingUpdateResult = true;
+    pendingUpdateAvailable = available;
+    pendingUpdateTag = latestTag;
+    pendingUpdateMsg = statusMsg;
 }
 
 void OverlayApp::SetCamera(bool on, bool notifyHost)

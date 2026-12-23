@@ -69,7 +69,7 @@ int main() {
     std::cout << "\n[4] Saving Converted NV12 Surface to PNG (Decoding YUV -> RGB)..." << std::endl;
     char userProfile[MAX_PATH] = "";
     GetEnvironmentVariableA("USERPROFILE", userProfile, MAX_PATH);
-    std::string nv12PngPath = std::string(userProfile) + "\\Videos\\Captures\\test_nv12_converted.png";
+    std::string nv12PngPath = std::string(userProfile) + "\\Videos\\AmberPlay\\test_nv12_converted.png";
 
     if (converter.SaveOutputToPng(nv12PngPath.c_str())) {
         std::cout << "[+] SUCCESS! Verified decoded NV12 image saved to: " << nv12PngPath << std::endl;
