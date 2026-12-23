@@ -404,6 +404,7 @@ static gsr::RecorderSettings BuildRecorderSettings(const ov::OverlayApp* app)
 
 static std::mutex          g_settingsMutex;
 static gsr::RecorderSettings g_settingsSnapshot;
+static std::atomic<bool>   g_settingsDirty{ true };
 static ID3D11Texture2D*    g_camTex = nullptr;
 static ID3D11ShaderResourceView* g_camSrv = nullptr;
 
@@ -480,6 +481,7 @@ public:
         }
 
         app->SetAudioSourceList(sources);
+        g_settingsDirty.store(true);
     }
 
     void RefreshWindowList() override
@@ -787,12 +789,14 @@ public:
         {
             recorder.Destroy();
         }
+        g_settingsDirty.store(true);
         if (app) app->SaveConfig();
     }
 
     void SetHudConfig(const ov::HudConfig& cfg) override
     {
         (void)cfg;
+        g_settingsDirty.store(true);
         if (app) app->SaveConfig();
     }
 
@@ -804,6 +808,7 @@ public:
             if (app && app->micMode == ov::MicMode::Ptt && !app->pttActive) mute = true;
             recorder.SetMicMuted(mute);
         }
+        g_settingsDirty.store(true);
         if (app) app->SaveConfig();
     }
 
@@ -811,6 +816,7 @@ public:
     {
         recorder.SetTrackVolume(trackIdx, (float)vol / 100.0f);
         recorder.SetTrackMuted(trackIdx, muted);
+        g_settingsDirty.store(true);
     }
 
     void SetShortcut(const char* id, const char* combo) override
@@ -1584,7 +1590,7 @@ static void ApplyFullscreen(HWND hWnd, bool fullscreen)
 
         SetWindowPos(hWnd, HWND_TOPMOST, mi.rcMonitor.left, mi.rcMonitor.top,
                      mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
-                     SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                     SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
         if (g_pApp)
         {
@@ -1775,8 +1781,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
     SendMessage(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hAppIconSm);
     InitTray(hwnd, hInstance);
 
-    ::ShowWindow(hwnd, SW_SHOWDEFAULT);
-    ::UpdateWindow(hwnd);
+    if (!startMinimized)
+    {
+        ::ShowWindow(hwnd, SW_SHOWDEFAULT);
+        ::UpdateWindow(hwnd);
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1853,7 +1862,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
 
     // launch fullscreen (transparent borderless overlay over the monitor)
     if (startMinimized)
+    {
         app.overlayVisible = false;
+        // Clear & present a 100% transparent frame BEFORE showing the layered popup so nothing flashes on boot
+        const float transparentClear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, nullptr);
+        g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, transparentClear);
+        g_pSwapChain->Present(0, 0);
+    }
     ApplyFullscreen(hwnd, true);
     if (startMinimized)
         SetOverlayInteractivity(hwnd, false);
@@ -1901,11 +1917,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
             CreateRenderTarget();
         }
 
-        // start the frame
-        ImGui_ImplDX11_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-
         // Global Push-To-Talk (PTT) key listener (supports keyboard AND Mouse3/4/5)
         if (!app.systemSoundOnly && app.micMode == ov::MicMode::Ptt && app.activeKeybind < 0)
         {
@@ -1921,19 +1932,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
             app.pttActive = false;
             if (app.micMode == ov::MicMode::Ptt || app.micMode == ov::MicMode::Off || app.systemSoundOnly)
                 host.recorder.SetMicMuted(true);
-        }
-
-        // Keep thread-safe RecorderSettings snapshot refreshed on UI thread for IPC commands
-        {
-            static double lastSnapTime = -1.0;
-            double nowSnap = (double)GetTickCount64() / 1000.0;
-            if (lastSnapTime < 0.0 || (nowSnap - lastSnapTime) >= 0.5)
-            {
-                lastSnapTime = nowSnap;
-                gsr::RecorderSettings snap = BuildRecorderSettings(&app);
-                std::lock_guard<std::mutex> lock(g_settingsMutex);
-                g_settingsSnapshot = std::move(snap);
-            }
         }
 
         // Edge-triggered global mouse-button shortcut polling
@@ -1963,6 +1961,59 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
                 prevMouseBindDown[i] = down;
             }
         }
+
+        // Keep thread-safe RecorderSettings snapshot refreshed only when dirty (no 2 Hz WASAPI polling when idle!)
+        static bool s_prevOverlayVisibleForSnap = true;
+        if (!app.overlayVisible && s_prevOverlayVisibleForSnap)
+            g_settingsDirty.store(true);
+        s_prevOverlayVisibleForSnap = app.overlayVisible;
+
+        if (g_settingsDirty.exchange(false))
+        {
+            gsr::RecorderSettings snap = BuildRecorderSettings(&app);
+            std::lock_guard<std::mutex> lock(g_settingsMutex);
+            g_settingsSnapshot = std::move(snap);
+        }
+
+        // Compute lightweight idle render signature so hidden+idle state skips D3D11 Clear/ImGui/Present completely (0.0% GPU!)
+        static bool s_wasCompletelyIdle = false;
+        static uint64_t s_lastIdleSig = 0;
+        uint64_t idleSig = 14695981039346656037ULL;
+        auto mix = [&](uint64_t v) { idleSig ^= v; idleSig *= 1099511628211ULL; };
+        mix((uint64_t)app.hudConfig.enabled);
+        mix((uint64_t)app.hudConfig.posX);
+        mix((uint64_t)app.hudConfig.posY);
+        mix((uint64_t)app.hudConfig.size);
+        mix((uint64_t)app.hudConfig.vertical);
+        mix((uint64_t)app.hudConfig.showRec);
+        mix((uint64_t)app.hudConfig.showReplay);
+        mix((uint64_t)app.hudConfig.showMic);
+        mix((uint64_t)app.hudConfig.showCam);
+        mix((uint64_t)app.micMode);
+        mix((uint64_t)app.pttActive);
+        mix((uint64_t)app.systemSoundOnly);
+        mix((uint64_t)app.theme);
+        mix((uint64_t)g_Fullscreen);
+
+        bool completelyIdle = !app.overlayVisible && !app.regionSniperActive &&
+                              app.notif.phase == ov::NotifPhase::Idle &&
+                              !app.HasPendingWorkerItems() &&
+                              !app.cameraOn &&
+                              !host.recorder.IsRecording() &&
+                              !host.recorder.IsReplayBufferActive();
+
+        if (completelyIdle && s_wasCompletelyIdle && idleSig == s_lastIdleSig)
+        {
+            // Keep tray tooltip accurate if needed, sleep peacefully watching hotkeys/PTT/IPC
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
+            continue;
+        }
+        s_lastIdleSig = idleSig;
+
+        // start the frame
+        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
 
         // Upload latest live webcam frame to D3D11 dynamic texture AND forward to Recorder GPU PiP stream
         static int s_camTexW = 0, s_camTexH = 0;
@@ -2089,24 +2140,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int)
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
         // Strong idle power/RAM reduction:
-        // When completely idle & hidden, trim working set once and wait on Win32 messages (avoid burning GPU with redundant Presents).
-        static bool s_wasCompletelyIdle = false;
-        static double s_lastIdlePresent = 0.0;
-        bool completelyIdle = !app.overlayVisible && !app.regionSniperActive &&
-                              app.notif.phase == ov::NotifPhase::Idle &&
-                              !app.cameraOn &&
-                              !host.recorder.IsRecording() &&
-                              !host.recorder.IsReplayBufferActive();
-
-        double tNowPresent = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::steady_clock::now().time_since_epoch()).count() / 1000.0;
-        bool needPresent = !completelyIdle || !s_wasCompletelyIdle || (tNowPresent - s_lastIdlePresent) >= 1.0;
-
-        if (needPresent)
-        {
-            g_pSwapChain->Present(1, 0); // vsync
-            s_lastIdlePresent = tNowPresent;
-        }
+        // Present once when entering completelyIdle state, trim working set once, and then skip D3D11/Present completely until state changes.
+        g_pSwapChain->Present(1, 0); // vsync
 
         if (completelyIdle)
         {
