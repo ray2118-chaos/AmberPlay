@@ -1,5 +1,4 @@
-//! Dedicated hotkey thread: `RegisterHotKey` for keyboard shortcuts (0-CPU wait).
-//! `Esc` is only bound while the overlay is open so pressing `Esc` in games never reopens it.
+//! Dedicated hotkey thread (`RegisterHotKey`). `Esc` is only bound while the overlay is open.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -18,33 +17,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeyAction {
-    ToggleOverlay,
-    ToggleRecording,
-    PauseRecording,
+    ToggleUi,
+    Escape,
     ToggleReplay,
     SaveReplay,
-    SaveReplay1Min,
-    SaveReplay10Min,
-    ScreenshotMonitor,
+    ToggleRecording,
+    TogglePause,
+    Screenshot,
     ScreenshotWindow,
-    ToggleMicMute,
-    EscapeClose,
+    ToggleMic,
 }
 
-pub struct HotkeyManager {
+pub struct Hotkeys {
     thread_id: u32,
-    bindings: Arc<Mutex<Vec<(Hotkey, HotkeyAction)>>>,
-    failed: Arc<Mutex<Vec<Hotkey>>>,
+    wanted: Arc<Mutex<Vec<(Hotkey, HotkeyAction)>>>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl HotkeyManager {
-    pub fn spawn(on_action: impl Fn(HotkeyAction) + Send + 'static) -> Self {
-        let bindings: Arc<Mutex<Vec<(Hotkey, HotkeyAction)>>> = Arc::default();
-        let failed: Arc<Mutex<Vec<Hotkey>>> = Arc::default();
+impl Hotkeys {
+    pub fn spawn(on: impl Fn(HotkeyAction) + Send + 'static) -> Self {
+        let wanted: Arc<Mutex<Vec<(Hotkey, HotkeyAction)>>> = Arc::default();
         let (tx, rx) = crossbeam_channel::bounded(1);
-        let b2 = bindings.clone();
-        let f2 = failed.clone();
+        let w = wanted.clone();
         let thread = std::thread::Builder::new()
             .name("hotkeys".into())
             .spawn(move || unsafe {
@@ -56,8 +50,8 @@ impl HotkeyManager {
                     match msg.message {
                         WM_QUIT => break,
                         WM_HOTKEY => {
-                            if let Some(&act) = live.get(msg.wParam.0) {
-                                on_action(act);
+                            if let Some(&a) = live.get(msg.wParam.0) {
+                                on(a);
                             }
                         }
                         WM_APP => {
@@ -65,18 +59,13 @@ impl HotkeyManager {
                                 let _ = UnregisterHotKey(None, id as i32);
                             }
                             live.clear();
-                            let mut fail_lock = f2.lock();
-                            fail_lock.clear();
-                            for (hk, act) in b2.lock().iter() {
-                                if hk.is_mouse {
-                                    // Mouse3/4/5 handled via dedicated hook/poll when bound.
+                            for (h, a) in w.lock().iter() {
+                                if h.is_mouse {
                                     continue;
                                 }
-                                let mods = HOT_KEY_MODIFIERS(hk.mods) | MOD_NOREPEAT;
-                                if RegisterHotKey(None, live.len() as i32, mods, hk.vk).is_err() {
-                                    fail_lock.push(*hk);
-                                }
-                                live.push(*act);
+                                let mods = HOT_KEY_MODIFIERS(h.mods) | MOD_NOREPEAT;
+                                let _ = RegisterHotKey(None, live.len() as i32, mods, h.vk);
+                                live.push(*a);
                             }
                         }
                         _ => {}
@@ -86,43 +75,36 @@ impl HotkeyManager {
                     let _ = UnregisterHotKey(None, id as i32);
                 }
             })
-            .expect("spawn hotkeys thread");
-        let thread_id = rx.recv().unwrap_or(0);
-        Self { thread_id, bindings, failed, thread: Some(thread) }
+            .expect("spawn hotkeys");
+        Self { thread_id: rx.recv().unwrap_or(0), wanted, thread: Some(thread) }
     }
 
-    pub fn apply(&self, cfg: &ShortcutConfig, overlay_open: bool) {
+    pub fn apply(&self, cfg: &ShortcutConfig, ui_open: bool) {
         let mut list = Vec::new();
-        let push = |list: &mut Vec<(Hotkey, HotkeyAction)>, opt: Option<Hotkey>, act: HotkeyAction| {
-            if let Some(hk) = opt {
-                list.push((hk, act));
+        let push = |l: &mut Vec<(Hotkey, HotkeyAction)>, h: Option<Hotkey>, a: HotkeyAction| {
+            if let Some(k) = h {
+                l.push((k, a));
             }
         };
-        push(&mut list, cfg.toggle_overlay, HotkeyAction::ToggleOverlay);
-        push(&mut list, cfg.toggle_recording, HotkeyAction::ToggleRecording);
-        push(&mut list, cfg.pause_recording, HotkeyAction::PauseRecording);
+        push(&mut list, cfg.toggle_overlay, HotkeyAction::ToggleUi);
         push(&mut list, cfg.toggle_replay, HotkeyAction::ToggleReplay);
         push(&mut list, cfg.save_replay, HotkeyAction::SaveReplay);
-        push(&mut list, cfg.save_replay_1min, HotkeyAction::SaveReplay1Min);
-        push(&mut list, cfg.save_replay_10min, HotkeyAction::SaveReplay10Min);
-        push(&mut list, cfg.screenshot_monitor, HotkeyAction::ScreenshotMonitor);
+        push(&mut list, cfg.toggle_recording, HotkeyAction::ToggleRecording);
+        push(&mut list, cfg.pause_recording, HotkeyAction::TogglePause);
+        push(&mut list, cfg.screenshot_monitor, HotkeyAction::Screenshot);
         push(&mut list, cfg.screenshot_window, HotkeyAction::ScreenshotWindow);
-        push(&mut list, cfg.toggle_mic_mute, HotkeyAction::ToggleMicMute);
-        if overlay_open {
-            list.push((Hotkey::key(0, 0x1B), HotkeyAction::EscapeClose));
+        push(&mut list, cfg.toggle_mic_mute, HotkeyAction::ToggleMic);
+        if ui_open {
+            list.push((Hotkey::key(0, 0x1B), HotkeyAction::Escape));
         }
-        *self.bindings.lock() = list;
+        *self.wanted.lock() = list;
         unsafe {
             let _ = PostThreadMessageW(self.thread_id, WM_APP, WPARAM(0), LPARAM(0));
         }
     }
-
-    pub fn failed(&self) -> Vec<Hotkey> {
-        self.failed.lock().clone()
-    }
 }
 
-impl Drop for HotkeyManager {
+impl Drop for Hotkeys {
     fn drop(&mut self) {
         unsafe {
             let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));

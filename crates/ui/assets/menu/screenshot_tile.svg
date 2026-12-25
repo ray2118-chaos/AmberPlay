@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- Monochrome circular screenshot icon (MIT): 4 symmetric circular viewfinder arcs + solid dot -->
+  <circle cx="64" cy="64" r="17" fill="currentColor"/>
+  <path d="M 21.9 51.1 A 44 44 0 0 1 51.1 21.9" stroke="currentColor" stroke-width="11" stroke-linecap="round"/>
+  <path d="M 76.9 21.9 A 44 44 0 0 1 106.1 51.1" stroke="currentColor" stroke-width="11" stroke-linecap="round"/>
+  <path d="M 106.1 76.9 A 44 44 0 0 1 76.9 106.1" stroke="currentColor" stroke-width="11" stroke-linecap="round"/>
+  <path d="M 51.1 106.1 A 44 44 0 0 1 21.9 76.9" stroke="currentColor" stroke-width="11" stroke-linecap="round"/>
+</svg>

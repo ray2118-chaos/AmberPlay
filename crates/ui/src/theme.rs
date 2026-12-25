@@ -1,61 +1,119 @@
-//! AmberPlay transparent overlay theme (sharp corners, translucent black panels, #E53935 red accent).
+//! runitback / gpu-screen-recorder-ui theme (GPL-3.0-only):
+//! sizes are fractions of overlay height in physical pixels, icons are PNGs tinted on demand.
 
-use gpui_kit::{rgba, Rgba};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use gpui_kit::*;
+
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub tint: Rgba,
+    #[allow(dead_code)]
+    pub page_bg: Rgba,
+    #[allow(dead_code)]
+    pub panel_bg: Rgba,
+    #[allow(dead_code)]
+    pub widget_bg: Rgba,
+    pub text: Rgba,
+}
+
+pub fn rgba8(r: u8, g: u8, b: u8, a: u8) -> Rgba {
+    Rgba { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: a as f32 / 255.0 }
+}
+
+pub fn amberplay_red() -> Rgba {
+    rgba8(229, 57, 53, 255)
+}
+
+pub fn colors(tint: Rgba) -> Colors {
+    Colors {
+        tint,
+        page_bg: rgba8(38, 43, 47, 255),
+        panel_bg: rgba8(25, 30, 34, 255),
+        widget_bg: rgba8(0, 0, 0, 120),
+        text: rgba8(255, 255, 255, 255),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Scale {
+    /// Window height in physical pixels.
+    pub h: f32,
+    /// Physical pixels per logical pixel.
+    pub sf: f32,
+}
+
+impl Scale {
+    pub fn new(window: &Window) -> Self {
+        let vp = window.viewport_size();
+        let sf = window.scale_factor();
+        Self { h: f32::from(vp.height) * sf, sf }
+    }
+}
 
 pub const FONT: &str = "Segoe UI";
 
-pub fn accent() -> Rgba {
-    rgba(0xE539_35FF) // AmberPlay red
+macro_rules! icons {
+    ($($name:ident),* $(,)?) => {
+        #[allow(non_camel_case_types, dead_code)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Icon { $($name),* }
+        impl Icon {
+            fn bytes(self) -> &'static [u8] {
+                match self { $(Icon::$name => include_bytes!(concat!("../assets/gsr/", stringify!($name), ".png")),)* }
+            }
+        }
+    };
 }
 
-pub fn accent_soft() -> Rgba {
-    rgba(0xE539_3533)
+icons!(pause, play, save, stop, tray_idle, tray_paused, tray_recording);
+
+struct Decoded {
+    rgba: image::RgbaImage,
 }
 
-pub fn bg_dim() -> Rgba {
-    rgba(0x0000_0080) // 50% dimmed transparent backdrop
+fn decoded(icon: Icon) -> &'static Decoded {
+    static CACHE: OnceLock<Mutex<HashMap<Icon, &'static Decoded>>> = OnceLock::new();
+    let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
+    map.entry(icon).or_insert_with(|| {
+        let rgba = image::load_from_memory(icon.bytes())
+            .map(|i| i.to_rgba8())
+            .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+        Box::leak(Box::new(Decoded { rgba }))
+    })
 }
 
-pub fn top_bar() -> Rgba {
-    rgba(0x0000_00EB) // 92% black top bar
+pub fn aspect(icon: Icon) -> f32 {
+    let d = &decoded(icon).rgba;
+    d.width() as f32 / d.height().max(1) as f32
 }
 
-pub fn panel() -> Rgba {
-    rgba(0x0000_00DE) // 87% translucent black panel
+pub fn image(icon: Icon, color: Rgba) -> Arc<Image> {
+    static CACHE: OnceLock<Mutex<HashMap<(Icon, [u8; 4]), Arc<Image>>>> = OnceLock::new();
+    let key = [color.r, color.g, color.b, color.a].map(|v| (v * 255.0).round() as u8);
+    let mut map = CACHE.get_or_init(Default::default).lock().unwrap();
+    map.entry((icon, key))
+        .or_insert_with(|| {
+            let mut img = decoded(icon).rgba.clone();
+            if key != [255; 4] {
+                for p in img.pixels_mut() {
+                    for c in 0..4 {
+                        p.0[c] = ((p.0[c] as u16 * key[c] as u16) / 255) as u8;
+                    }
+                }
+            }
+            let mut png = Vec::new();
+            let _ = img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
+            Arc::new(Image::from_bytes(ImageFormat::Png, png))
+        })
+        .clone()
 }
 
-pub fn panel_solid() -> Rgba {
-    rgba(0x0000_00FF) // Solid black on hover/open
+pub fn icon(icon: Icon, height: Pixels, color: Rgba) -> Img {
+    img(image(icon, color)).h(height).w(height * aspect(icon)).flex_none()
 }
 
-pub fn hairline() -> Rgba {
-    rgba(0x2828_28FF)
-}
-
-pub fn card() -> Rgba {
-    rgba(0x1618_1DFF)
-}
-
-pub fn border() -> Rgba {
-    rgba(0x2B30_3AFF)
-}
-
-pub fn text() -> Rgba {
-    rgba(0xFFFF_FFFF)
-}
-
-pub fn text_status() -> Rgba {
-    rgba(0x9191_91FF)
-}
-
-pub fn text_hotkey() -> Rgba {
-    rgba(0x8080_80FF)
-}
-
-pub fn text_muted() -> Rgba {
-    rgba(0x9AA0_ACFF)
-}
-
-pub fn ok_green() -> Rgba {
-    rgba(0x43A0_47FF)
+pub fn white() -> Rgba {
+    rgba8(255, 255, 255, 255)
 }
