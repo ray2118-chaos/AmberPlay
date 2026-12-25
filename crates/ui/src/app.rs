@@ -1,12 +1,4 @@
 //! AmberPlay overlay window shell (adapted from `runitback/crates/ui/src/app.rs`, GPL-3.0-only).
-//!
-//! Improvements over `runitback`:
-//! - Skips rendering completely while hidden (returns empty `div()`, never calls `cx.notify()`).
-//! - Overlay window is lazily created on first `Alt+Z` / tray click when launched with `--minimized`/`--startup`.
-//! - No 4 Hz `FindWindowExW` `hide_strays()` polling loop.
-//! - Tray icon is owned at app level with cached icon instances.
-//! - `Esc` bound ONLY while the overlay is open.
-//! - Trims cold working-set pages on hide when neither recording nor replay is running.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,13 +6,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use amberplay_core::config::Config;
+use amberplay_core::hotkey::Hotkey;
 use amberplay_core::{APP_NAME, EngineCommand, EngineStatus};
+use amberplay_engine::win::audio;
 use amberplay_engine::win::engine::Engine;
 use gpui_kit::*;
 use parking_lot::RwLock;
 
 use crate::hotkeys::Hotkeys;
-use crate::settings::SettingsSection;
+use crate::settings::{SettingsSection, mods_from_gpui, vk_from_key_name};
 use crate::theme::{self, Colors, FONT, Scale, rgba8};
 
 #[derive(Clone, Copy)]
@@ -43,12 +37,16 @@ pub struct Overlay {
     pub page: Page,
     pub open_tile: Option<usize>,
     pub selected_section: Option<SettingsSection>,
+    pub open_combo: Option<SharedString>,
+    pub editing_hotkey: Option<&'static str>,
+    pub shortcut_error: Option<String>,
+    pub audio_apps: Vec<String>,
+    pub startup_enabled: bool,
     pub gallery_count: usize,
     pub scroll: ScrollHandle,
     focus: FocusHandle,
     hwnd: isize,
     pub visible: bool,
-    /// Shown while cloaked: uncloak once GPUI has drawn a frame matching the monitor size.
     reveal: Option<((i32, i32), std::time::Instant)>,
     focus_back: isize,
 }
@@ -65,7 +63,6 @@ impl Overlay {
     ) -> Self {
         let hwnd = crate::window_handle(window);
         crate::prepare_overlay_window(hwnd);
-        // Start cloaked so GPUI's initial default-size frame never flashes on screen.
         crate::set_cloak(hwnd, true);
         crate::set_capture_hidden(hwnd, cfg.read().general.hide_ui_from_capture);
         crate::apply_theme(window, cx);
@@ -83,6 +80,11 @@ impl Overlay {
             page: Page::Front,
             open_tile: None,
             selected_section: None,
+            open_combo: None,
+            editing_hotkey: None,
+            shortcut_error: None,
+            audio_apps: Vec::new(),
+            startup_enabled: crate::startup::enabled(),
             gallery_count: 0,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -112,18 +114,146 @@ impl Overlay {
         }
     }
 
+    pub fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Config)) {
+        let (snapshot, hide_changed, hk_changed) = {
+            let mut c = self.cfg.write();
+            let old_hide = c.general.hide_ui_from_capture;
+            let old_hk = c.shortcuts.clone();
+            f(&mut c);
+            c.sanitize();
+            let _ = c.save();
+            (
+                c.clone(),
+                c.general.hide_ui_from_capture != old_hide,
+                c.shortcuts != old_hk,
+            )
+        };
+        if hide_changed {
+            crate::set_capture_hidden(self.hwnd, snapshot.general.hide_ui_from_capture);
+        }
+        if hk_changed && self.editing_hotkey.is_none() {
+            self.hotkeys.apply(&snapshot.shortcuts, self.visible);
+        }
+        self.send(EngineCommand::UpdateConfig(Box::new(snapshot)));
+        cx.notify();
+    }
+
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Settings;
         self.open_tile = None;
         self.selected_section = None;
+        self.open_combo = None;
+        self.editing_hotkey = None;
+        self.shortcut_error = None;
+        self.startup_enabled = crate::startup::enabled();
         self.scroll = ScrollHandle::new();
         cx.notify();
     }
 
-    /// Hook for each Settings Home row button; submenus will be wired here next.
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.selected_section = Some(section);
+        self.open_combo = None;
+        self.editing_hotkey = None;
+        self.shortcut_error = None;
+        self.scroll = ScrollHandle::new();
+        if section == SettingsSection::Audio {
+            self.refresh_audio(cx);
+        } else if section == SettingsSection::General {
+            self.startup_enabled = crate::startup::enabled();
+        }
         cx.notify();
+    }
+
+    pub fn refresh_audio(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async {
+            audio::list_audio_apps()
+                .into_iter()
+                .map(|(_, exe)| exe)
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let apps = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.audio_apps = apps;
+                if this.visible {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn begin_hotkey_capture(&mut self, slot: &'static str, cx: &mut Context<Self>) {
+        self.editing_hotkey = Some(slot);
+        self.shortcut_error = None;
+        let mut empty = self.cfg.read().shortcuts.clone();
+        empty.toggle_overlay = None;
+        empty.toggle_recording = None;
+        empty.pause_recording = None;
+        empty.toggle_replay = None;
+        empty.save_replay = None;
+        empty.save_replay_1min = None;
+        empty.save_replay_10min = None;
+        empty.screenshot_monitor = None;
+        empty.screenshot_window = None;
+        empty.toggle_mic_mute = None;
+        empty.push_to_talk = None;
+        self.hotkeys.apply(&empty, false);
+        crate::activate(self.hwnd);
+        cx.notify();
+    }
+
+    fn end_hotkey_capture(&mut self) {
+        self.editing_hotkey = None;
+        self.hotkeys.apply(&self.cfg.read().shortcuts, self.visible);
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if let Some(slot) = self.editing_hotkey {
+            cx.stop_propagation();
+            match k.key.as_str() {
+                "escape" => self.end_hotkey_capture(),
+                "backspace" => {
+                    let res = {
+                        let mut c = self.cfg.write();
+                        let r = c.shortcuts.try_set(slot, None);
+                        if r.is_ok() {
+                            let _ = c.save();
+                        }
+                        r
+                    };
+                    if let Err(e) = res {
+                        self.shortcut_error = Some(e);
+                    }
+                    self.end_hotkey_capture();
+                }
+                name => {
+                    if let Some(vk) = vk_from_key_name(name) {
+                        let mods = mods_from_gpui(&k.modifiers);
+                        let alnum = (0x30..=0x39).contains(&vk) || (0x41..=0x5A).contains(&vk);
+                        if !(alnum && mods == 0) {
+                            let hk = Hotkey::key(mods, vk);
+                            let res = {
+                                let mut c = self.cfg.write();
+                                let r = c.shortcuts.try_set(slot, Some(hk));
+                                if r.is_ok() {
+                                    let _ = c.save();
+                                }
+                                r
+                            };
+                            self.shortcut_error = res.err();
+                            self.end_hotkey_capture();
+                        }
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if k.key == "escape" {
+            self.back(cx);
+        }
     }
 
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -139,6 +269,9 @@ impl Overlay {
         self.page = Page::Front;
         self.open_tile = None;
         self.selected_section = None;
+        self.open_combo = None;
+        self.editing_hotkey = None;
+        self.shortcut_error = None;
         self.gallery_count = count_media_items();
         self.visible = true;
         if let Some(ref e) = *self.engine.borrow() {
@@ -152,6 +285,9 @@ impl Overlay {
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.open_tile = None;
         self.selected_section = None;
+        self.open_combo = None;
+        self.editing_hotkey = None;
+        self.shortcut_error = None;
         self.reveal = None;
         crate::set_cloak(self.hwnd, true);
         crate::show_window(self.hwnd, false);
@@ -176,19 +312,25 @@ impl Overlay {
         if !self.visible {
             return;
         }
-        if self.open_tile.take().is_some() {
+        if self.editing_hotkey.is_some() {
+            self.end_hotkey_capture();
+            cx.notify();
+        } else if self.open_combo.take().is_some() || self.open_tile.take().is_some() {
             cx.notify();
         } else if self.page == Page::Settings {
-            self.page = Page::Front;
-            self.selected_section = None;
-            self.gallery_count = count_media_items();
+            if self.selected_section.is_some() {
+                self.selected_section = None;
+                self.scroll = ScrollHandle::new();
+            } else {
+                self.page = Page::Front;
+                self.gallery_count = count_media_items();
+            }
             cx.notify();
         } else {
             self.hide(cx);
         }
     }
 
-    /// Called by the app-scoped timer only when the overlay window exists.
     pub fn sync_status(&mut self, st: EngineStatus, window: &Window, cx: &mut Context<Self>) {
         self.st = st;
         if !self.visible {
@@ -198,8 +340,6 @@ impl Overlay {
         cx.notify();
     }
 
-    /// Uncloaks the overlay once GPUI draws a frame at the monitor's exact size
-    /// (or after the 1 s safety deadline).
     fn try_reveal(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((size, deadline)) = self.reveal else { return };
         let (s, f) = (window.viewport_size(), window.scale_factor());
@@ -253,7 +393,6 @@ impl Overlay {
 
 impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Skip rendering completely when hidden.
         if !self.visible {
             return div().into_any_element();
         }
@@ -268,11 +407,7 @@ impl Render for Overlay {
             .size_full()
             .relative()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.back(cx);
-                }
-            }))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
             .bg(rgba8(0, 0, 0, 128))
             .font_family(FONT)
             .text_color(ui.c.text)
@@ -280,6 +415,7 @@ impl Render for Overlay {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.open_tile = None;
+                    this.open_combo = None;
                     cx.notify();
                 }),
             )

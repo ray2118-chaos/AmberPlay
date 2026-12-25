@@ -8,6 +8,7 @@ mod assets;
 mod front;
 mod hotkeys;
 mod settings;
+mod startup;
 mod theme;
 mod tray;
 
@@ -143,6 +144,14 @@ fn no_animation(hwnd: isize) {
             std::mem::size_of_val(&off) as u32,
         )
     };
+}
+
+pub fn activate(hwnd: isize) {
+    if hwnd != 0 {
+        std::thread::spawn(move || unsafe {
+            let _ = SetForegroundWindow(HWND(hwnd as _));
+        });
+    }
 }
 
 pub fn set_capture_hidden(hwnd: isize, hidden: bool) {
