@@ -31,9 +31,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-const RECORD_PNG: &[u8] = include_bytes!("../assets/gsr/record.png");
-const REPLAY_PNG: &[u8] = include_bytes!("../assets/gsr/replay.png");
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct HudState {
     pub enabled: bool,
@@ -178,8 +175,8 @@ fn run_hud_thread(state: Arc<Mutex<(HudState, Option<HudState>)>>, ready: crossb
 
         let _ = ready.send(GetCurrentThreadId());
 
-        let record_src = image::load_from_memory(RECORD_PNG).ok().map(|i| i.to_rgba8());
-        let replay_src = image::load_from_memory(REPLAY_PNG).ok().map(|i| i.to_rgba8());
+        let record_src = render_record_icon(128);
+        let replay_src = render_replay_icon(128);
         let mic_on_src = render_mic_icon(64, false);
         let mic_off_src = render_mic_icon(64, true);
         let cam_off_src = render_cam_off_icon(64);
@@ -209,8 +206,8 @@ fn run_hud_thread(state: Arc<Mutex<(HudState, Option<HudState>)>>, ready: crossb
 
                 let bmp = render_hud_bitmap(
                     &s,
-                    record_src.as_ref(),
-                    replay_src.as_ref(),
+                    &record_src,
+                    &replay_src,
                     &mic_on_src,
                     &mic_off_src,
                     &cam_off_src,
@@ -311,8 +308,8 @@ fn tint_icon(src: &RgbaImage, icon_sz: u32, tint: [u8; 3]) -> RgbaImage {
 
 fn render_hud_bitmap(
     s: &HudState,
-    record_src: Option<&RgbaImage>,
-    replay_src: Option<&RgbaImage>,
+    record_src: &RgbaImage,
+    replay_src: &RgbaImage,
     mic_on_src: &RgbaImage,
     mic_off_src: &RgbaImage,
     cam_off_src: &RgbaImage,
@@ -337,15 +334,11 @@ fn render_hud_bitmap(
         } else {
             white
         };
-        if let Some(src) = record_src {
-            badges.push(tint_icon(src, icon_sz, color));
-        }
+        badges.push(tint_icon(record_src, icon_sz, color));
     }
     if s.show_replay {
         let color = if s.replay_running { red } else { white };
-        if let Some(src) = replay_src {
-            badges.push(tint_icon(src, icon_sz, color));
-        }
+        badges.push(tint_icon(replay_src, icon_sz, color));
     }
     if s.show_mic {
         let (src, color) = if s.mic_muted {
@@ -420,6 +413,104 @@ fn blit_over(dst: &mut RgbaImage, src: &RgbaImage, ox: u32, oy: u32) {
             );
         }
     }
+}
+
+fn point_in_tri(px: f32, py: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
+    let sign = |p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)| {
+        (p1.0 - p3.0) * (p2.1 - p3.1) - (p2.0 - p3.0) * (p1.1 - p3.1)
+    };
+    let d1 = sign((px, py), a, b);
+    let d2 = sign((px, py), b, c);
+    let d3 = sign((px, py), c, a);
+    let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_neg && has_pos)
+}
+
+/// Exact 1:1 rasterization of `assets/menu/record.svg` (`viewBox="0 0 98 93"`),
+/// centred inside a square pure-white alpha mask.
+fn render_record_icon(sz: u32) -> RgbaImage {
+    let mut img = RgbaImage::new(sz, sz);
+    let ss = 4u32;
+    let side = 100.0f32;
+    let ox = (side - 98.0) * 0.5;
+    let oy = (side - 93.0) * 0.5;
+    let f = (sz * ss) as f32;
+    for y in 0..sz {
+        for x in 0..sz {
+            let mut hit = 0u32;
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let u = ((x * ss + sx) as f32 + 0.5) / f * side - ox;
+                    let v = ((y * ss + sy) as f32 + 0.5) / f * side - oy;
+                    let dx = u - 46.5;
+                    let dy = v - 46.5;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let mut ang = dy.atan2(dx).to_degrees();
+                    if ang < 0.0 {
+                        ang += 360.0;
+                    }
+                    // Arc clockwise from 112.0 deg to 360.0 deg (0 deg), r=41.5, width=10
+                    let arc = (dist - 41.5).abs() <= 5.0 && ang >= 112.0;
+                    let arrow = point_in_tri(u, v, (76.0, 45.5), (98.0, 45.5), (76.0, 64.5));
+                    let tail = ((u - 30.95).powi(2) + (v - 84.98).powi(2)).sqrt() <= 7.5;
+                    let dot = dist <= 16.5;
+                    if arc || arrow || tail || dot {
+                        hit += 1;
+                    }
+                }
+            }
+            if hit > 0 {
+                let a = ((hit as f32 / (ss * ss) as f32) * 255.0).round() as u8;
+                img.put_pixel(x, y, Rgba([255, 255, 255, a]));
+            }
+        }
+    }
+    img
+}
+
+/// Exact 1:1 rasterization of `assets/menu/replay.svg` (`viewBox="0 0 89 109"`),
+/// centred inside a square pure-white alpha mask.
+fn render_replay_icon(sz: u32) -> RgbaImage {
+    let mut img = RgbaImage::new(sz, sz);
+    let ss = 4u32;
+    let side = 110.0f32;
+    let ox = (side - 89.0) * 0.5;
+    let oy = (side - 109.0) * 0.5;
+    let f = (sz * ss) as f32;
+    for y in 0..sz {
+        for x in 0..sz {
+            let mut hit = 0u32;
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let u = ((x * ss + sx) as f32 + 0.5) / f * side - ox;
+                    let v = ((y * ss + sy) as f32 + 0.5) / f * side - oy;
+                    let dx = u - 44.5;
+                    let dy = v - 54.5;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let mut ang = dy.atan2(dx).to_degrees();
+                    if ang < 0.0 {
+                        ang += 360.0;
+                    }
+                    // Left arc: 100.0..=262.0 deg; Right arc: 280.0..=360.0 or 0.0..=82.0 deg
+                    let on_ring = (dist - 39.5).abs() <= 5.0;
+                    let left_arc = on_ring && (100.0..=262.0).contains(&ang);
+                    let right_arc = on_ring && (ang >= 280.0 || ang <= 82.0);
+                    let top_arrow = point_in_tri(u, v, (36.85, 0.04), (55.84, 13.02), (41.16, 30.73));
+                    let bot_arrow = point_in_tri(u, v, (52.15, 108.96), (33.16, 95.98), (47.84, 78.27));
+                    let dot = dist <= 16.5;
+                    if left_arc || right_arc || top_arrow || bot_arrow || dot {
+                        hit += 1;
+                    }
+                }
+            }
+            if hit > 0 {
+                let a = ((hit as f32 / (ss * ss) as f32) * 255.0).round() as u8;
+                img.put_pixel(x, y, Rgba([255, 255, 255, a]));
+            }
+        }
+    }
+    img
 }
 
 /// Renders a crisp 64x64 anti-aliased microphone icon (`slash = true` for muted).
