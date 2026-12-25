@@ -186,14 +186,14 @@ impl Overlay {
             rows_col = rows_col.child(item);
         }
 
-        // Centre panel (680x720, floating above the taskbar just like GeForce Experience).
+        // Centre panel (680x782, matching GeForce Experience's exact bottom edge).
         let center_panel = div()
             .id("settings-home")
             .absolute()
             .left(g.x(620.0))
             .top(g.y(160.0))
             .w(g.l(680.0))
-            .h(g.l(700.0))
+            .h(g.l(782.0))
             .bg(panel_bg())
             .font_family(FONT)
             .flex()
