@@ -1,0 +1,25 @@
+[package]
+name = "amberplay"
+description = "AmberPlay: native GPU screen recorder and instant replay for Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "amberplay"
+path = "src/main.rs"
+
+[dependencies]
+amberplay-core = { path = "../core" }
+amberplay-engine = { path = "../engine" }
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+image.workspace = true
+gpui-kit = "0.13.0"
+futures = "0.3"
+raw-window-handle = "0.6"
+tray-icon = "0.28.0"
+windows.workspace = true
+
+[build-dependencies]
+embed-resource = "3"

@@ -2,6 +2,7 @@
 *.mp4
 *.mkv
 *.png
+!assets/icons/*.png
 *.jpg
 *.webp
 *.log

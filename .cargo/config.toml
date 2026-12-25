@@ -1,0 +1,8 @@
+# gpui-kit 0.13 pins gpui-pre 0.3.16, which uses `std::mem::DropGuard` and
+# `str::trim_prefix`; Rust 1.99 still gates both. They are switched on here,
+# for this workspace only.
+[env]
+RUSTC_BOOTSTRAP = "1"
+
+[build]
+rustflags = ["-Zcrate-attr=feature(drop_guard)", "-Zcrate-attr=feature(trim_prefix_suffix)", "-Aunused_features", "-Astable_features"]

@@ -1,10 +1,10 @@
 # AmberPlay-RS workspace (MIT)
 # Phase 1: core + engine (native WGC/DXGI auto-switch, NVENC/MF, WASAPI, MP4/fMP4) + cli smoke tool
-# Phase 2 will add crates/ui (GPUI overlay built from scratch).
+# Phase 2: crates/ui (GPUI overlay built from scratch).
 
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/engine", "crates/cli"]
+members = ["crates/core", "crates/engine", "crates/cli", "crates/ui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -52,6 +52,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Performance",
   "Win32_System_Power",
   "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_System_Variant",
@@ -63,6 +64,14 @@ windows = { version = "0.62", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
 
 [profile.release]
 lto = true

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub const APP_NAME: &str = "AmberPlay";
-pub const APP_PUBLISHER: &str = "reyansh";
+pub const APP_PUBLISHER: &str = "Absoulte Chaos";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Active capture backend reported by the engine.
