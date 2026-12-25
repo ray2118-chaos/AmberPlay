@@ -71,6 +71,7 @@ pub struct AmberPlayApp {
     hud: Option<HudWindow>,
     status: EngineStatus,
     view: View,
+    open_menu: Option<usize>, // 0=replay, 1=record, 2=screenshot, 3=mic
     visible: bool,
     hwnd: isize,
     startup_enabled: bool,
@@ -88,6 +89,15 @@ impl AmberPlayApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Ensure GPUI's Root background is fully transparent so the desktop/game shows through.
+        {
+            use gpui_kit::component::{Theme, ThemeMode};
+            Theme::change(ThemeMode::Dark, Some(window), cx);
+            let t = Theme::global_mut(cx);
+            t.font_family = theme::FONT.into();
+            t.background = transparent_black();
+            t.tokens.background = transparent_black().into();
+        }
         let hwnd = crate::window_hwnd(window);
         crate::prepare_overlay_hwnd(hwnd);
         let tray = Tray::new().ok();
@@ -115,6 +125,7 @@ impl AmberPlayApp {
             hud,
             status,
             view: View::Home,
+            open_menu: None,
             visible: false,
             hwnd,
             startup_enabled,
@@ -131,6 +142,7 @@ impl AmberPlayApp {
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
         self.view = View::Home;
+        self.open_menu = None;
         self.hotkeys.apply(&self.cfg.read().shortcuts, true);
         let hide = self.cfg.read().general.hide_ui_from_capture;
         crate::set_capture_affinity(self.hwnd, hide);
@@ -272,7 +284,7 @@ impl AmberPlayApp {
         let cap_label = st
             .active_capture
             .map(ActiveCaptureMethod::label)
-            .unwrap_or("Idle (Auto: DXGI / WGC)");
+            .unwrap_or("Auto (DXGI / WGC)");
         let rec_status = if st.recording && st.recording_paused {
             "Paused"
         } else if st.recording {
@@ -286,216 +298,314 @@ impl AmberPlayApp {
             "Off".into()
         };
 
-        let tile = |id: &'static str, title: &'static str, icon_path: &'static str, status_txt: String, active: bool| {
-            let color = if active { accent } else { theme::text() };
+        let tile = |id: &'static str,
+                    title: &'static str,
+                    icon_path: &'static str,
+                    status_txt: String,
+                    active: bool,
+                    open: bool| {
+            let icon_color = if active { accent } else { theme::text() };
             v_flex()
                 .id(id)
-                .w(px(220.0))
-                .h(px(220.0))
+                .w(px(240.0))
+                .h(px(240.0))
                 .items_center()
                 .justify_between()
-                .py(px(22.0))
-                .px(px(12.0))
-                .bg(theme::panel())
-                .border_2()
-                .border_color(if active { accent } else { theme::border() })
-                .rounded(px(8.0))
+                .py(px(24.0))
+                .bg(if open { theme::panel_solid() } else { rgba(0) })
+                .border_3()
+                .border_color(transparent_black())
+                .when(open, |d| d.border_color(accent))
                 .hover(move |s| s.bg(theme::panel_solid()).border_color(accent))
                 .cursor_pointer()
                 .child(
                     div()
-                        .text_size(px(17.0))
+                        .text_size(px(18.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme::text())
                         .child(title),
                 )
-                .child(svg().path(icon_path).size(px(84.0)).text_color(color))
+                .child(svg().path(icon_path).size(px(96.0)).text_color(icon_color))
                 .child(
                     div()
-                        .text_size(px(14.0))
-                        .text_color(if active { accent } else { theme::text_muted() })
+                        .text_size(px(15.0))
+                        .text_color(if active { accent } else { theme::text_status() })
                         .child(status_txt),
                 )
         };
 
-        let small_btn = |id: &'static str, label: &'static str, icon_path: &'static str| {
+        let side_row = |id: &'static str, title: &'static str, sub: &'static str, icon_path: &'static str| {
             h_flex()
                 .id(id)
-                .w(px(190.0))
-                .h(px(64.0))
-                .px(px(16.0))
-                .gap(px(12.0))
+                .w(px(240.0))
+                .h(px(80.0))
+                .px(px(24.0))
+                .gap(px(16.0))
                 .items_center()
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::border())
-                .rounded(px(8.0))
+                .border_3()
+                .border_color(transparent_black())
                 .hover(move |s| s.bg(theme::panel_solid()).border_color(accent))
                 .cursor_pointer()
-                .child(svg().path(icon_path).size(px(24.0)).text_color(theme::text()))
-                .child(div().text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(label))
+                .child(svg().path(icon_path).size(px(32.0)).text_color(theme::text()))
+                .child(
+                    v_flex()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(18.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::text())
+                                .child(title),
+                        )
+                        .when(!sub.is_empty(), |d| {
+                            d.child(div().text_size(px(11.0)).text_color(theme::text_hotkey()).child(sub))
+                        }),
+                )
         };
 
-        let icon_sq = |id: &'static str, icon_path: &'static str, tint: Rgba| {
+        let icon_sq = |id: &'static str, icon_path: &'static str, tint: Rgba, open: bool| {
             div()
                 .id(id)
-                .size(px(64.0))
+                .size(px(80.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::border())
-                .rounded(px(8.0))
+                .bg(if open { theme::panel_solid() } else { rgba(0) })
+                .border_3()
+                .border_color(if open { accent } else { rgba(0) })
                 .hover(move |s| s.bg(theme::panel_solid()).border_color(accent))
                 .cursor_pointer()
-                .child(svg().path(icon_path).size(px(24.0)).text_color(tint))
+                .child(svg().path(icon_path).size(px(30.0)).text_color(tint))
         };
 
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap(px(24.0))
-            .child(
-                // Top capture mode pill
-                h_flex()
-                    .px(px(14.0))
-                    .py(px(6.0))
-                    .gap(px(8.0))
-                    .items_center()
-                    .bg(theme::panel())
-                    .border_1()
-                    .border_color(theme::border())
-                    .rounded_full()
+        let menu_row = |id: &'static str, label: &'static str, hotkey: &'static str, top_line: bool| {
+            h_flex()
+                .id(id)
+                .w(px(240.0))
+                .h(px(44.0))
+                .px(px(16.0))
+                .items_center()
+                .justify_between()
+                .bg(theme::panel_solid())
+                .border_3()
+                .border_color(transparent_black())
+                .when(top_line, |d| d.border_t_1().border_color(theme::hairline()))
+                .hover(move |s| s.border_color(accent))
+                .cursor_pointer()
+                .child(div().text_size(px(15.0)).text_color(theme::text()).child(label))
+                .child(div().text_size(px(11.0)).text_color(theme::text_hotkey()).child(hotkey))
+        };
+
+        let mut center_col = v_flex().items_start();
+        center_col = center_col.child(
+            h_flex()
+                .w(px(720.0))
+                .h(px(240.0))
+                .bg(theme::panel())
+                .child(
+                    tile("tile-replay", "Instant Replay", "icons/replay.svg", replay_status, st.replay_running, self.open_menu == Some(0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = if this.open_menu == Some(0) { None } else { Some(0) };
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    tile("tile-record", "Record", "icons/record.svg", rec_status.into(), st.recording, self.open_menu == Some(1))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = if this.open_menu == Some(1) { None } else { Some(1) };
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    tile("tile-shot", "Screenshot", "icons/screenshot.svg", "Capture Screen".into(), false, self.open_menu == Some(2))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = if this.open_menu == Some(2) { None } else { Some(2) };
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        // Dropdown menu directly underneath the open tile (just like the reference screenshot).
+        if let Some(open) = self.open_menu {
+            let offset_x = match open {
+                0 => 0.0,
+                1 => 240.0,
+                _ => 480.0,
+            };
+            let menu = match open {
+                0 => v_flex()
+                    .ml(px(offset_x))
                     .child(
-                        div()
-                            .size(px(8.0))
-                            .rounded_full()
-                            .bg(if st.active_capture == Some(ActiveCaptureMethod::Wgc) {
-                                accent
-                            } else {
-                                theme::ok_green()
-                            }),
+                        menu_row("m-rp-tog", if st.replay_running { "Turn off" } else { "Turn on" }, "Alt+Shift+F10", false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_menu = None;
+                                if this.status.replay_running {
+                                    this.engine.send(EngineCommand::StopReplay);
+                                } else {
+                                    this.engine.send(EngineCommand::StartReplay);
+                                }
+                                cx.notify();
+                            })),
                     )
-                    .child(div().text_size(px(12.0)).text_color(theme::text()).child(cap_label))
-                    .when(!st.encoder_name.is_empty(), |d| {
+                    .when(st.replay_running, |d| {
+                        d.child(menu_row("m-rp-save", "Save", "Alt+F10", true).on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = None;
+                            this.engine.send(EngineCommand::SaveReplay { seconds: None });
+                            cx.notify();
+                        })))
+                    })
+                    .child(menu_row("m-rp-set", "Settings", "", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.open_menu = None;
+                        this.view = View::Settings(SettingsTab::Video);
+                        cx.notify();
+                    }))),
+                1 => v_flex()
+                    .ml(px(offset_x))
+                    .child(
+                        menu_row("m-rc-tog", if st.recording { "Stop and save" } else { "Start" }, "Alt+F9", false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_menu = None;
+                                if this.status.recording {
+                                    this.engine.send(EngineCommand::StopRecording);
+                                } else {
+                                    this.engine.send(EngineCommand::StartRecording { output: None });
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(st.recording, |d| {
                         d.child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme::text_muted())
-                                .child(format!("• {}", st.encoder_name)),
+                            menu_row("m-rc-pause", if st.recording_paused { "Resume" } else { "Pause" }, "Alt+F7", true)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_menu = None;
+                                    this.engine.send(EngineCommand::TogglePause);
+                                    cx.notify();
+                                })),
                         )
-                    }),
-            )
+                    })
+                    .child(menu_row("m-rc-set", "Settings", "", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.open_menu = None;
+                        this.view = View::Settings(SettingsTab::Video);
+                        cx.notify();
+                    }))),
+                2 => v_flex()
+                    .ml(px(offset_x))
+                    .child(menu_row("m-ss-mon", "Full Screen", "Alt+F1", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.open_menu = None;
+                        this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::Monitor, output: None });
+                        cx.notify();
+                    })))
+                    .child(menu_row("m-ss-win", "Focused Window", "Alt+Shift+F1", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.open_menu = None;
+                        this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::FocusedWindow, output: None });
+                        cx.notify();
+                    })))
+                    .child(menu_row("m-ss-set", "Settings", "", true).on_click(cx.listener(|this, _, _, cx| {
+                        this.open_menu = None;
+                        this.view = View::Settings(SettingsTab::Image);
+                        cx.notify();
+                    }))),
+                _ => v_flex(),
+            };
+            if open <= 2 {
+                center_col = center_col.child(menu);
+            }
+        }
+
+        // Exact 3-panel top layout from the reference screenshot (positioned at y=160 scaled cleanly).
+        h_flex()
+            .w_full()
+            .pt(px(96.0))
+            .justify_center()
+            .items_start()
+            .gap(px(40.0))
+            // Left panel (240x240)
             .child(
-                h_flex()
-                    .gap(px(18.0))
-                    .items_center()
-                    // Left quick actions
+                v_flex()
+                    .w(px(240.0))
+                    .h(px(240.0))
+                    .bg(theme::panel())
                     .child(
-                        v_flex()
-                            .gap(px(14.0))
-                            .child(
-                                small_btn("btn-winshot", "Window Shot", "icons/window.svg").on_click(
-                                    cx.listener(|this, _, _, _| {
-                                        this.engine.send(EngineCommand::TakeScreenshot {
-                                            mode: ScreenshotMode::FocusedWindow,
-                                            output: None,
-                                        });
-                                    }),
-                                ),
-                            )
-                            .child(
-                                small_btn("btn-save-replay", "Save Replay", "icons/replay.svg").on_click(
-                                    cx.listener(|this, _, _, _| {
-                                        this.engine.send(EngineCommand::SaveReplay { seconds: None });
-                                    }),
-                                ),
-                            )
-                            .child(
-                                small_btn("btn-pause", if st.recording_paused { "Resume" } else { "Pause" }, "icons/record.svg").on_click(
-                                    cx.listener(|this, _, _, _| {
-                                        this.engine.send(EngineCommand::TogglePause);
-                                    }),
-                                ),
-                            ),
+                        side_row("l-shot", "Screenshot", "Alt+F1", "icons/screenshot.svg").on_click(
+                            cx.listener(|this, _, _, _| {
+                                this.engine.send(EngineCommand::TakeScreenshot {
+                                    mode: ScreenshotMode::Monitor,
+                                    output: None,
+                                });
+                            }),
+                        ),
                     )
-                    // Center 3 main tiles (Instant Replay, Record, Screenshot with new circular SVG)
+                    .child(
+                        side_row("l-win", "Window", "Alt+Shift+F1", "icons/window.svg").on_click(
+                            cx.listener(|this, _, _, _| {
+                                this.engine.send(EngineCommand::TakeScreenshot {
+                                    mode: ScreenshotMode::FocusedWindow,
+                                    output: None,
+                                });
+                            }),
+                        ),
+                    )
+                    .child(
+                        side_row("l-set", "Settings", "Screenshots", "icons/gear.svg").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open_menu = None;
+                                this.view = View::Settings(SettingsTab::Image);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            // Center 3-tile panel (720x240) + dropdown
+            .child(center_col)
+            // Right panel (240x240)
+            .child(
+                v_flex()
+                    .w(px(240.0))
+                    .h(px(240.0))
+                    .bg(theme::panel())
+                    .child(
+                        side_row("r-mode", "Capture", cap_label, "icons/region.svg").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open_menu = None;
+                                this.view = View::Settings(SettingsTab::Video);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        side_row("r-gallery", "Gallery", "", "icons/gallery.svg").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open_gallery();
+                                this.hide(cx);
+                            }),
+                        ),
+                    )
                     .child(
                         h_flex()
-                            .gap(px(14.0))
+                            .w(px(240.0))
+                            .h(px(80.0))
                             .child(
-                                tile("tile-replay", "Instant Replay", "icons/replay.svg", replay_status, st.replay_running)
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        if this.status.replay_running {
-                                            this.engine.send(EngineCommand::StopReplay);
-                                        } else {
-                                            this.engine.send(EngineCommand::StartReplay);
-                                        }
-                                    })),
+                                icon_sq(
+                                    "r-mic",
+                                    if st.mic_muted { "icons/mic_off.svg" } else { "icons/mic.svg" },
+                                    if st.mic_muted { theme::text_muted() } else { theme::text() },
+                                    false,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let next = !this.status.mic_muted;
+                                    this.engine.send(EngineCommand::SetMicMuted(next));
+                                    this.edit_cfg(cx, |c| c.audio.mic_muted = next);
+                                })),
                             )
+                            .child(icon_sq("r-cam", "icons/cam_off.svg", theme::text_muted(), false))
                             .child(
-                                tile("tile-record", "Record", "icons/record.svg", rec_status.into(), st.recording)
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        if this.status.recording {
-                                            this.engine.send(EngineCommand::StopRecording);
-                                        } else {
-                                            this.engine.send(EngineCommand::StartRecording { output: None });
-                                        }
-                                    })),
-                            )
-                            .child(
-                                tile("tile-shot", "Screenshot", "icons/screenshot.svg", "Capture Screen".into(), false)
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.engine.send(EngineCommand::TakeScreenshot {
-                                            mode: ScreenshotMode::Monitor,
-                                            output: None,
-                                        });
-                                    })),
-                            ),
-                    )
-                    // Right quick actions
-                    .child(
-                        v_flex()
-                            .gap(px(14.0))
-                            .child(
-                                small_btn("btn-gallery", "Gallery", "icons/gallery.svg")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.open_gallery();
-                                        this.hide(cx);
-                                    })),
-                            )
-                            .child(
-                                small_btn("btn-img-settings", "Image Settings", "icons/region.svg")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.view = View::Settings(SettingsTab::Image);
+                                icon_sq("r-set", "icons/gear.svg", theme::text(), false).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.open_menu = None;
+                                        this.view = View::Settings(SettingsTab::Video);
                                         cx.notify();
-                                    })),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap(px(10.0))
-                                    .child(
-                                        icon_sq(
-                                            "btn-mic",
-                                            if st.mic_muted { "icons/mic_off.svg" } else { "icons/mic.svg" },
-                                            if st.mic_muted { theme::text_muted() } else { theme::ok_green() },
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let next = !this.status.mic_muted;
-                                            this.engine.send(EngineCommand::SetMicMuted(next));
-                                            this.edit_cfg(cx, |c| c.audio.mic_muted = next);
-                                        })),
-                                    )
-                                    .child(icon_sq("btn-cam", "icons/cam_off.svg", theme::text_muted()))
-                                    .child(
-                                        icon_sq("btn-settings", "icons/gear.svg", theme::text())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.view = View::Settings(SettingsTab::Video);
-                                                cx.notify();
-                                            })),
-                                    ),
+                                    }),
+                                ),
                             ),
                     ),
             )
@@ -973,22 +1083,20 @@ impl Render for AmberPlayApp {
             .text_color(theme::text())
             .relative()
             .child(
-                // Top bar
-                h_flex()
+                // Reference top bar: 80px near-opaque black, centered title, right X close button.
+                div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .w_full()
-                    .h(px(64.0))
-                    .px(px(28.0))
+                    .h(px(80.0))
+                    .bg(theme::top_bar())
+                    .flex()
                     .items_center()
-                    .justify_between()
-                    .bg(theme::panel())
-                    .border_b_1()
-                    .border_color(theme::border())
+                    .justify_center()
                     .child(
                         div()
-                            .text_size(px(22.0))
+                            .text_size(px(32.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text())
                             .child(APP_NAME),
@@ -996,17 +1104,21 @@ impl Render for AmberPlayApp {
                     .child(
                         div()
                             .id("btn-close")
+                            .absolute()
+                            .right(px(32.0))
+                            .top(px(24.0))
                             .size(px(32.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.0))
-                            .hover(|s| s.bg(theme::accent()))
+                            .border_2()
+                            .border_color(transparent_black())
+                            .hover(|s| s.border_color(theme::accent()))
                             .cursor_pointer()
-                            .child(svg().path("icons/close.svg").size(px(14.0)).text_color(theme::text()))
+                            .child(svg().path("icons/close.svg").size(px(16.0)).text_color(theme::text()))
                             .on_click(cx.listener(|this, _, _, cx| this.hide(cx))),
                     ),
             )
-            .child(div().pt(px(64.0)).size_full().child(body))
+            .child(div().pt(px(80.0)).size_full().child(body))
     }
 }
