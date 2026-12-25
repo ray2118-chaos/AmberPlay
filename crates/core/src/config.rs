@@ -427,6 +427,12 @@ pub struct GeneralConfig {
     pub hud_y: f32,
     /// HUD icon size in pixels (min 12).
     pub hud_size_px: f32,
+    /// `false` = vertical column, `true` = horizontal row.
+    pub hud_horizontal: bool,
+    pub hud_show_record: bool,
+    pub hud_show_replay: bool,
+    pub hud_show_mic: bool,
+    pub hud_show_camera: bool,
 }
 
 impl Default for GeneralConfig {
@@ -439,6 +445,11 @@ impl Default for GeneralConfig {
             hud_x: 0.98,
             hud_y: 0.02,
             hud_size_px: 20.0,
+            hud_horizontal: false,
+            hud_show_record: true,
+            hud_show_replay: true,
+            hud_show_mic: true,
+            hud_show_camera: true,
         }
     }
 }

@@ -1,6 +1,7 @@
 //! AmberPlay overlay window shell (adapted from `runitback/crates/ui/src/app.rs`, GPL-3.0-only).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,6 +43,8 @@ pub struct Overlay {
     pub shortcut_error: Option<String>,
     pub audio_apps: Vec<String>,
     pub startup_enabled: bool,
+    pub active_slider: Option<&'static str>,
+    pub slider_bounds: Rc<RefCell<HashMap<&'static str, (f32, f32)>>>,
     pub gallery_count: usize,
     pub scroll: ScrollHandle,
     focus: FocusHandle,
@@ -85,6 +88,8 @@ impl Overlay {
             shortcut_error: None,
             audio_apps: Vec::new(),
             startup_enabled: crate::startup::enabled(),
+            active_slider: None,
+            slider_bounds: Rc::new(RefCell::new(HashMap::new())),
             gallery_count: 0,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -138,11 +143,22 @@ impl Overlay {
         cx.notify();
     }
 
+    pub fn commit_config(&mut self) {
+        let snapshot = {
+            let mut c = self.cfg.write();
+            c.sanitize();
+            let _ = c.save();
+            c.clone()
+        };
+        self.send(EngineCommand::UpdateConfig(Box::new(snapshot)));
+    }
+
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Settings;
         self.open_tile = None;
         self.selected_section = None;
         self.open_combo = None;
+        self.active_slider = None;
         self.editing_hotkey = None;
         self.shortcut_error = None;
         self.startup_enabled = crate::startup::enabled();
@@ -153,6 +169,7 @@ impl Overlay {
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.selected_section = Some(section);
         self.open_combo = None;
+        self.active_slider = None;
         self.editing_hotkey = None;
         self.shortcut_error = None;
         self.scroll = ScrollHandle::new();
@@ -270,6 +287,7 @@ impl Overlay {
         self.open_tile = None;
         self.selected_section = None;
         self.open_combo = None;
+        self.active_slider = None;
         self.editing_hotkey = None;
         self.shortcut_error = None;
         self.gallery_count = count_media_items();
@@ -286,6 +304,7 @@ impl Overlay {
         self.open_tile = None;
         self.selected_section = None;
         self.open_combo = None;
+        self.active_slider = None;
         self.editing_hotkey = None;
         self.shortcut_error = None;
         self.reveal = None;
@@ -417,6 +436,33 @@ impl Render for Overlay {
                     this.open_tile = None;
                     this.open_combo = None;
                     cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if let Some(key) = this.active_slider {
+                    let bounds = this.slider_bounds.borrow().get(key).copied();
+                    if let Some((left, width)) = bounds {
+                        let frac = (f32::from(ev.position.x) - left) / width.max(1.0);
+                        this.apply_slider(key, frac, cx);
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.active_slider.take().is_some() {
+                        this.commit_config();
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.active_slider.take().is_some() {
+                        this.commit_config();
+                        cx.notify();
+                    }
                 }),
             )
             .child(self.top_bar(ui, window, cx))
