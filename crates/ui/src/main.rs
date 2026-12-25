@@ -10,7 +10,10 @@ mod hotkeys;
 mod theme;
 mod tray;
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use amberplay_core::config::Config;
 use amberplay_core::{APP_NAME, EngineCommand, ScreenshotMode};
@@ -20,12 +23,15 @@ use futures::StreamExt;
 use gpui_kit::*;
 use parking_lot::RwLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST,
-    MA_NOACTIVATE, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WM_MOUSEACTIVATE, WNDPROC, WS_EX_NOACTIVATE,
+    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetForegroundWindow, GetWindowLongPtrW,
+    HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WNDPROC,
+    WS_EX_NOACTIVATE,
 };
 
 pub enum UiMsg {
@@ -68,6 +74,13 @@ fn listen_for_relaunch(tx: futures::channel::mpsc::UnboundedSender<UiMsg>) {
             }
         }
     });
+}
+
+pub fn trim_working_set() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
 }
 
 pub fn window_handle(window: &Window) -> isize {
@@ -242,16 +255,65 @@ pub fn apply_theme(window: &mut Window, cx: &mut App) {
     t.muted_foreground = rgba(0xffffff80).into();
 }
 
+type OverlaySlot = Rc<RefCell<Option<(AnyWindowHandle, WeakEntity<app::Overlay>)>>>;
+
+fn ensure_overlay_window(
+    slot: &OverlaySlot,
+    opening: &Rc<Cell<bool>>,
+    cfg: &Arc<RwLock<Config>>,
+    engine: &Rc<RefCell<Option<Engine>>>,
+    hotkeys: &Arc<hotkeys::Hotkeys>,
+    show_now: bool,
+    cx: &mut App,
+) {
+    if slot.borrow().as_ref().is_some_and(|p| p.1.upgrade().is_some()) || opening.get() {
+        return;
+    }
+    opening.set(true);
+    let bounds = cx.primary_display().map(|d| d.bounds()).unwrap_or(Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(1920.0), px(1080.0)),
+    });
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        kind: WindowKind::PopUp,
+        window_background: WindowBackgroundAppearance::Transparent,
+        focus: false,
+        show: false,
+        is_resizable: false,
+        is_movable: false,
+        is_minimizable: false,
+        app_id: Some(APP_NAME.into()),
+        ..Default::default()
+    };
+    let cfg_c = cfg.clone();
+    let engine_c = engine.clone();
+    let hk_c = hotkeys.clone();
+    let task = gpui_kit::open_window(options, cx, move |window, cx| {
+        cx.new(|cx| app::Overlay::new(cfg_c, engine_c, hk_c, show_now, window, cx))
+    });
+    let slot_c = slot.clone();
+    let opening_c = opening.clone();
+    cx.spawn(async move |_| {
+        if let Ok((handle, entity)) = task.await {
+            *slot_c.borrow_mut() = Some((handle, entity.downgrade()));
+        }
+        opening_c.set(false);
+    })
+    .detach();
+}
+
 fn main() {
     detector::enable_dpi_awareness();
     if !claim_single_instance() {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let show = !args.iter().any(|a| a == "--minimized" || a == "--startup");
+    let start_shown = !args.iter().any(|a| a == "--minimized" || a == "--startup");
 
     let cfg = Arc::new(RwLock::new(Config::load()));
-    let engine = Engine::spawn(cfg.read().clone());
+    let engine = Rc::new(RefCell::new(Some(Engine::spawn(cfg.read().clone()))));
 
     let (ui_tx, mut ui_rx) = futures::channel::mpsc::unbounded::<UiMsg>();
     listen_for_relaunch(ui_tx.clone());
@@ -275,76 +337,184 @@ fn main() {
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        let bounds = cx.primary_display().map(|d| d.bounds()).unwrap_or(Bounds {
-            origin: point(px(0.0), px(0.0)),
-            size: size(px(1920.0), px(1080.0)),
-        });
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
-            kind: WindowKind::PopUp,
-            window_background: WindowBackgroundAppearance::Transparent,
-            focus: false,
-            show: false,
-            is_resizable: false,
-            is_movable: false,
-            is_minimizable: false,
-            app_id: Some(APP_NAME.into()),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            let view = cx.new(|cx| app::Overlay::new(cfg, engine, hotkeys, show, window, cx));
-            let weak = view.downgrade();
-            window
-                .spawn(cx, async move |cx| {
-                    while let Some(m) = ui_rx.next().await {
-                        let r = weak.update_in(cx, |this, window, cx| match m {
-                            UiMsg::Show => this.show(window, cx),
-                            UiMsg::Toggle => this.toggle(window, cx),
-                            UiMsg::Escape => this.back(cx),
-                            UiMsg::ToggleReplay => {
-                                if this.st.replay_running {
-                                    this.send(EngineCommand::StopReplay);
-                                } else {
-                                    this.send(EngineCommand::StartReplay);
-                                }
+        let tray = Rc::new(RefCell::new(tray::Tray::new().ok()));
+        let overlay: OverlaySlot = Rc::new(RefCell::new(None));
+        let opening = Rc::new(Cell::new(false));
+
+        // Open immediately only when launched normally; on --minimized / --startup,
+        // delay creating the GPUI overlay window until first Alt+Z / tray click.
+        if start_shown {
+            ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, true, cx);
+        } else {
+            trim_working_set();
+        }
+
+        // App-scoped hotkey/relaunch message loop (works even with 0 windows open).
+        {
+            let overlay = overlay.clone();
+            let opening = opening.clone();
+            let cfg = cfg.clone();
+            let engine = engine.clone();
+            let hotkeys = hotkeys.clone();
+            cx.spawn(async move |cx| {
+                while let Some(m) = ui_rx.next().await {
+                    let _ = cx.update(|cx| match m {
+                        UiMsg::Show => {
+                            if let Some(pair) = overlay.borrow().clone() {
+                                let _ = cx.update_window(pair.0, |_, window, cx| {
+                                    let _ = pair.1.update(cx, |this, cx| this.show(window, cx));
+                                });
+                            } else {
+                                ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, true, cx);
                             }
-                            UiMsg::SaveReplay => this.send(EngineCommand::SaveReplay { seconds: None }),
-                            UiMsg::ToggleRecording => {
-                                if this.st.recording {
-                                    this.send(EngineCommand::StopRecording);
-                                } else {
-                                    this.send(EngineCommand::StartRecording { output: None });
-                                }
-                            }
-                            UiMsg::TogglePause => this.send(EngineCommand::TogglePause),
-                            UiMsg::Screenshot => this.send(EngineCommand::TakeScreenshot {
-                                mode: ScreenshotMode::Monitor,
-                                output: None,
-                            }),
-                            UiMsg::ScreenshotWindow => this.send(EngineCommand::TakeScreenshot {
-                                mode: ScreenshotMode::FocusedWindow,
-                                output: None,
-                            }),
-                            UiMsg::ToggleMic => {
-                                let muted = {
-                                    let mut c = this.cfg.write();
-                                    c.audio.mic_muted = !c.audio.mic_muted;
-                                    let _ = c.save();
-                                    c.audio.mic_muted
-                                };
-                                this.send(EngineCommand::SetMicMuted(muted));
-                                cx.notify();
-                            }
-                        });
-                        if r.is_err() {
-                            break;
                         }
+                        UiMsg::Toggle => {
+                            if let Some(pair) = overlay.borrow().clone() {
+                                let _ = cx.update_window(pair.0, |_, window, cx| {
+                                    let _ = pair.1.update(cx, |this, cx| this.toggle(window, cx));
+                                });
+                            } else {
+                                ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, true, cx);
+                            }
+                        }
+                        UiMsg::Escape => {
+                            if let Some(pair) = overlay.borrow().clone() {
+                                let _ = pair.1.update(cx, |this, cx| this.back(cx));
+                            }
+                        }
+                        UiMsg::ToggleReplay => {
+                            if let Some(ref e) = *engine.borrow() {
+                                let running = e.status().replay_running;
+                                e.send(if running {
+                                    EngineCommand::StopReplay
+                                } else {
+                                    EngineCommand::StartReplay
+                                });
+                            }
+                        }
+                        UiMsg::SaveReplay => {
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::SaveReplay { seconds: None });
+                            }
+                        }
+                        UiMsg::ToggleRecording => {
+                            if let Some(ref e) = *engine.borrow() {
+                                let recording = e.status().recording;
+                                e.send(if recording {
+                                    EngineCommand::StopRecording
+                                } else {
+                                    EngineCommand::StartRecording { output: None }
+                                });
+                            }
+                        }
+                        UiMsg::TogglePause => {
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::TogglePause);
+                            }
+                        }
+                        UiMsg::Screenshot => {
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::TakeScreenshot {
+                                    mode: ScreenshotMode::Monitor,
+                                    output: None,
+                                });
+                            }
+                        }
+                        UiMsg::ScreenshotWindow => {
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::TakeScreenshot {
+                                    mode: ScreenshotMode::FocusedWindow,
+                                    output: None,
+                                });
+                            }
+                        }
+                        UiMsg::ToggleMic => {
+                            let muted = {
+                                let mut c = cfg.write();
+                                c.audio.mic_muted = !c.audio.mic_muted;
+                                let _ = c.save();
+                                c.audio.mic_muted
+                            };
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::SetMicMuted(muted));
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+
+        // App-scoped tray & status sync loop (never calls cx.notify() when overlay is hidden).
+        {
+            let tray = tray.clone();
+            let overlay = overlay.clone();
+            let opening = opening.clone();
+            let cfg = cfg.clone();
+            let engine = engine.clone();
+            let hotkeys = hotkeys.clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    let quit = cx.update(|cx| {
+                        let actions = tray
+                            .borrow()
+                            .as_ref()
+                            .map(|t| t.actions())
+                            .unwrap_or_default();
+                        for a in actions {
+                            match a {
+                                tray::TrayAction::ShowHide => {
+                                    if let Some(pair) = overlay.borrow().clone() {
+                                        let _ = cx.update_window(pair.0, |_, window, cx| {
+                                            let _ = pair
+                                                .1
+                                                .update(cx, |this, cx| this.toggle(window, cx));
+                                        });
+                                    } else {
+                                        ensure_overlay_window(
+                                            &overlay, &opening, &cfg, &engine, &hotkeys, true, cx,
+                                        );
+                                    }
+                                }
+                                tray::TrayAction::Quit => {
+                                    if let Some(e) = engine.borrow_mut().take() {
+                                        e.shutdown();
+                                    }
+                                    cx.quit();
+                                    return true;
+                                }
+                            }
+                        }
+                        let st = {
+                            let eng = engine.borrow();
+                            if let Some(ref e) = *eng {
+                                while e.events.try_recv().is_ok() {}
+                                e.status()
+                            } else {
+                                amberplay_core::EngineStatus::default()
+                            }
+                        };
+                        let mut ui_visible = false;
+                        if let Some(pair) = overlay.borrow().clone() {
+                            let _ = cx.update_window(pair.0, |_, window, cx| {
+                                let _ = pair.1.update(cx, |this, cx| {
+                                    ui_visible = this.visible;
+                                    this.sync_status(st.clone(), window, cx);
+                                });
+                            });
+                        }
+                        if let Some(ref mut t) = *tray.borrow_mut() {
+                            t.sync(&st, ui_visible);
+                        }
+                        false
+                    });
+                    if quit {
+                        break;
                     }
-                })
-                .detach();
-            view
-        })
-        .detach_and_log_err(cx);
+                }
+            })
+            .detach();
+        }
     });
 }

@@ -568,6 +568,13 @@ fn start_pipeline(
     })
 }
 
+fn trim_working_set() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
 fn run_engine(
     mut cfg: Config,
     cmd_rx: CbReceiver<EngineCommand>,
@@ -577,16 +584,12 @@ fn run_engine(
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let gpu = match Gpu::new(cfg.video.gpu_preference) {
-        Ok(g) => g,
-        Err(e) => {
-            let _ = ev_tx.send(EngineEvent::Error(format!("GPU init failed: {}", e.message())));
-            return;
-        }
-    };
+    // Lazy-init GPU only when recording/replay actually starts so idle tray RAM
+    // does not load the entire NVIDIA dGPU driver stack (nvgpucomp64/nvwgf2umx).
+    let mut gpu: Option<Gpu> = None;
     {
         let mut s = status.lock();
-        s.gpu_name = format!("{} ({} MB)", gpu.adapter_name, gpu.dedicated_vram_mb);
+        s.gpu_name = "Standby (lazy init)".into();
         s.mic_muted = cfg.audio.mic_muted;
     }
 
@@ -620,7 +623,7 @@ fn run_engine(
     };
 
     let ensure_pipeline = |cfg: &Config,
-                           gpu: &Gpu,
+                           gpu: &mut Option<Gpu>,
                            sm: &mut SwitchStateMachine,
                            pipeline: &mut Option<LivePipeline>,
                            video_state: &mut Option<VideoState>,
@@ -631,7 +634,14 @@ fn run_engine(
         if pipeline.is_some() {
             return Ok(());
         }
-        let p = start_pipeline(cfg, gpu, sm.current(), int_tx, stats)?;
+        if gpu.is_none() {
+            let g = Gpu::new(cfg.video.gpu_preference)
+                .map_err(|e| format!("GPU init failed: {}", e.message()))?;
+            status.lock().gpu_name = format!("{} ({} MB)", g.adapter_name, g.dedicated_vram_mb);
+            *gpu = Some(g);
+        }
+        let g = gpu.as_ref().unwrap();
+        let p = start_pipeline(cfg, g, sm.current(), int_tx, stats)?;
         let active = p.capture.lock().active_method().unwrap_or(sm.current());
         sm.force_switch(active);
         *video_state = Some(VideoState {
@@ -693,7 +703,7 @@ fn run_engine(
                         }
                         if let Err(e) = ensure_pipeline(
                             &cfg,
-                            &gpu,
+                            &mut gpu,
                             &mut sm,
                             &mut pipeline,
                             &mut video_state,
@@ -723,7 +733,12 @@ fn run_engine(
                             p.stop();
                         }
                         video_state = None;
-                        status.lock().active_capture = None;
+                        gpu = None;
+                        let mut s = status.lock();
+                        s.active_capture = None;
+                        s.gpu_name = "Standby (lazy init)".into();
+                        drop(s);
+                        trim_working_set();
                     }
                 }
                 EngineCommand::SaveReplay { seconds } => {
@@ -777,7 +792,7 @@ fn run_engine(
                     }
                     if let Err(e) = ensure_pipeline(
                         &cfg,
-                        &gpu,
+                        &mut gpu,
                         &mut sm,
                         &mut pipeline,
                         &mut video_state,
@@ -842,7 +857,12 @@ fn run_engine(
                             p.stop();
                         }
                         video_state = None;
-                        status.lock().active_capture = None;
+                        gpu = None;
+                        let mut s = status.lock();
+                        s.active_capture = None;
+                        s.gpu_name = "Standby (lazy init)".into();
+                        drop(s);
+                        trim_working_set();
                     }
                 }
                 EngineCommand::TogglePause => {
@@ -886,9 +906,9 @@ fn run_engine(
                             }
                         }
                     };
-                    let live_ref = pipeline.as_ref().map(|p| {
+                    let live_ref = pipeline.as_ref().zip(gpu.as_ref()).map(|(p, g)| {
                         let lat = p.capture.lock().latest.clone();
-                        (&gpu, lat)
+                        (g, lat)
                     });
                     let res = match live_ref {
                         Some((g, lat)) => screenshot::capture_and_save(mode, &cfg.image, Some((g, &lat)), &path),
@@ -1016,4 +1036,5 @@ fn run_engine(
     if let Some(p) = pipeline.take() {
         p.stop();
     }
+    drop(gpu);
 }

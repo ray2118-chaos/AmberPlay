@@ -2,10 +2,14 @@
 //!
 //! Improvements over `runitback`:
 //! - Skips rendering completely while hidden (returns empty `div()`, never calls `cx.notify()`).
+//! - Overlay window is lazily created on first `Alt+Z` / tray click when launched with `--minimized`/`--startup`.
 //! - No 4 Hz `FindWindowExW` `hide_strays()` polling loop.
-//! - Cached tray icon instances.
+//! - Tray icon is owned at app level with cached icon instances.
 //! - `Esc` bound ONLY while the overlay is open.
+//! - Trims cold working-set pages on hide when neither recording nor replay is running.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +21,6 @@ use parking_lot::RwLock;
 
 use crate::hotkeys::Hotkeys;
 use crate::theme::{self, Colors, FONT, Scale, rgba8};
-use crate::tray::{Tray, TrayAction};
 
 #[derive(Clone, Copy)]
 pub struct Ui {
@@ -28,7 +31,7 @@ pub struct Ui {
 pub struct Overlay {
     pub cfg: Arc<RwLock<Config>>,
     pub st: EngineStatus,
-    engine: Option<Engine>,
+    engine: Rc<RefCell<Option<Engine>>>,
     hotkeys: Arc<Hotkeys>,
     pub open_tile: Option<usize>,
     pub gallery_count: usize,
@@ -38,14 +41,13 @@ pub struct Overlay {
     /// Shown while cloaked: uncloak once GPUI has drawn a frame matching the monitor size.
     reveal: Option<((i32, i32), std::time::Instant)>,
     focus_back: isize,
-    tray: Option<Tray>,
 }
 
 impl Overlay {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         cfg: Arc<RwLock<Config>>,
-        engine: Engine,
+        engine: Rc<RefCell<Option<Engine>>>,
         hotkeys: Arc<Hotkeys>,
         show: bool,
         window: &mut Window,
@@ -56,25 +58,17 @@ impl Overlay {
         // Start cloaked so GPUI's initial default-size frame never flashes on screen.
         crate::set_cloak(hwnd, true);
         crate::set_capture_hidden(hwnd, cfg.read().general.hide_ui_from_capture);
-        let tray = Tray::new().ok();
         crate::apply_theme(window, cx);
 
-        // Lightweight event/tray loop: NEVER calls cx.notify() while hidden.
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
-                if this.update_in(cx, |this, window, cx| this.tick(window, cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-
-        let st = engine.status();
+        let st = engine
+            .borrow()
+            .as_ref()
+            .map(|e| e.status())
+            .unwrap_or_default();
         let mut me = Self {
             cfg,
             st,
-            engine: Some(engine),
+            engine,
             hotkeys,
             open_tile: None,
             gallery_count: 0,
@@ -83,11 +77,7 @@ impl Overlay {
             visible: false,
             reveal: None,
             focus_back: 0,
-            tray,
         };
-        if let Some(t) = me.tray.as_mut() {
-            t.sync(&me.st, false);
-        }
         if show {
             me.show(window, cx);
         } else {
@@ -104,7 +94,7 @@ impl Overlay {
     }
 
     pub fn send(&self, cmd: EngineCommand) {
-        if let Some(ref e) = self.engine {
+        if let Some(ref e) = *self.engine.borrow() {
             e.send(cmd);
         }
     }
@@ -122,11 +112,8 @@ impl Overlay {
         self.open_tile = None;
         self.gallery_count = count_media_items();
         self.visible = true;
-        if let Some(ref e) = self.engine {
+        if let Some(ref e) = *self.engine.borrow() {
             self.st = e.status();
-        }
-        if let Some(t) = self.tray.as_mut() {
-            t.sync(&self.st, true);
         }
         self.hotkeys.apply(&self.cfg.read().shortcuts, true);
         window.focus(&self.focus, cx);
@@ -140,10 +127,10 @@ impl Overlay {
         crate::show_window(self.hwnd, false);
         crate::give_focus_back(std::mem::take(&mut self.focus_back));
         self.visible = false;
-        if let Some(t) = self.tray.as_mut() {
-            t.sync(&self.st, false);
-        }
         self.hotkeys.apply(&self.cfg.read().shortcuts, false);
+        if !self.st.recording && !self.st.replay_running {
+            crate::trim_working_set();
+        }
         cx.notify();
     }
 
@@ -166,12 +153,25 @@ impl Overlay {
         }
     }
 
+    /// Called by the app-scoped timer only when the overlay window exists.
+    pub fn sync_status(&mut self, st: EngineStatus, window: &Window, cx: &mut Context<Self>) {
+        self.st = st;
+        if !self.visible {
+            return;
+        }
+        self.try_reveal(window, cx);
+        cx.notify();
+    }
+
     /// Uncloaks the overlay once GPUI draws a frame at the monitor's exact size
     /// (or after the 1 s safety deadline).
     fn try_reveal(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((size, deadline)) = self.reveal else { return };
         let (s, f) = (window.viewport_size(), window.scale_factor());
-        let drawn = ((f32::from(s.width) * f).round() as i32, (f32::from(s.height) * f).round() as i32);
+        let drawn = (
+            (f32::from(s.width) * f).round() as i32,
+            (f32::from(s.height) * f).round() as i32,
+        );
         let late = std::time::Instant::now() >= deadline;
         if drawn != size && !late {
             return;
@@ -186,34 +186,6 @@ impl Overlay {
             });
         })
         .detach();
-    }
-
-    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let actions = self.tray.as_ref().map(|t| t.actions()).unwrap_or_default();
-        for a in actions {
-            match a {
-                TrayAction::ShowHide => self.toggle(window, cx),
-                TrayAction::Quit => {
-                    if let Some(e) = self.engine.take() {
-                        e.shutdown();
-                    }
-                    cx.quit();
-                    return;
-                }
-            }
-        }
-        if let Some(ref e) = self.engine {
-            while e.events.try_recv().is_ok() {}
-            self.st = e.status();
-        }
-        if let Some(t) = self.tray.as_mut() {
-            t.sync(&self.st, self.visible);
-        }
-        if !self.visible {
-            return;
-        }
-        self.try_reveal(window, cx);
-        cx.notify();
     }
 
     fn top_bar(&self, ui: Ui, window: &Window, cx: &mut Context<Self>) -> Div {
