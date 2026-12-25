@@ -7,6 +7,7 @@ mod app;
 mod assets;
 mod front;
 mod hotkeys;
+mod hud;
 mod settings;
 mod startup;
 mod theme;
@@ -273,6 +274,7 @@ fn ensure_overlay_window(
     cfg: &Arc<RwLock<Config>>,
     engine: &Rc<RefCell<Option<Engine>>>,
     hotkeys: &Arc<hotkeys::Hotkeys>,
+    hud: &Arc<hud::Hud>,
     show_now: bool,
     cx: &mut App,
 ) {
@@ -300,8 +302,9 @@ fn ensure_overlay_window(
     let cfg_c = cfg.clone();
     let engine_c = engine.clone();
     let hk_c = hotkeys.clone();
+    let hud_c = hud.clone();
     let task = gpui_kit::open_window(options, cx, move |window, cx| {
-        cx.new(|cx| app::Overlay::new(cfg_c, engine_c, hk_c, show_now, window, cx))
+        cx.new(|cx| app::Overlay::new(cfg_c, engine_c, hk_c, hud_c, show_now, window, cx))
     });
     let slot_c = slot.clone();
     let opening_c = opening.clone();
@@ -324,6 +327,11 @@ fn main() {
 
     let cfg = Arc::new(RwLock::new(Config::load()));
     let engine = Rc::new(RefCell::new(Some(Engine::spawn(cfg.read().clone()))));
+    let initial_st = engine.borrow().as_ref().map(|e| e.status()).unwrap_or_default();
+    let hud_handle = Arc::new(hud::Hud::spawn(hud::HudState::from_cfg_status(
+        &cfg.read(),
+        &initial_st,
+    )));
 
     let (ui_tx, mut ui_rx) = futures::channel::mpsc::unbounded::<UiMsg>();
     listen_for_relaunch(ui_tx.clone());
@@ -354,7 +362,7 @@ fn main() {
         // Open immediately only when launched normally; on --minimized / --startup,
         // delay creating the GPUI overlay window until first Alt+Z / tray click.
         if start_shown {
-            ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, true, cx);
+            ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, &hud_handle, true, cx);
         } else {
             trim_working_set();
         }
@@ -366,6 +374,7 @@ fn main() {
             let cfg = cfg.clone();
             let engine = engine.clone();
             let hotkeys = hotkeys.clone();
+            let hud_handle = hud_handle.clone();
             cx.spawn(async move |cx| {
                 while let Some(m) = ui_rx.next().await {
                     let _ = cx.update(|cx| match m {
@@ -375,7 +384,7 @@ fn main() {
                                     let _ = pair.1.update(cx, |this, cx| this.show(window, cx));
                                 });
                             } else {
-                                ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, true, cx);
+                                ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, &hud_handle, true, cx);
                             }
                         }
                         UiMsg::Toggle => {
@@ -384,7 +393,7 @@ fn main() {
                                     let _ = pair.1.update(cx, |this, cx| this.toggle(window, cx));
                                 });
                             } else {
-                                ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, true, cx);
+                                ensure_overlay_window(&overlay, &opening, &cfg, &engine, &hotkeys, &hud_handle, true, cx);
                             }
                         }
                         UiMsg::Escape => {
@@ -463,6 +472,7 @@ fn main() {
             let cfg = cfg.clone();
             let engine = engine.clone();
             let hotkeys = hotkeys.clone();
+            let hud_handle = hud_handle.clone();
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -483,7 +493,7 @@ fn main() {
                                         });
                                     } else {
                                         ensure_overlay_window(
-                                            &overlay, &opening, &cfg, &engine, &hotkeys, true, cx,
+                                            &overlay, &opening, &cfg, &engine, &hotkeys, &hud_handle, true, cx,
                                         );
                                     }
                                 }
@@ -505,6 +515,7 @@ fn main() {
                                 amberplay_core::EngineStatus::default()
                             }
                         };
+                        hud_handle.sync(hud::HudState::from_cfg_status(&cfg.read(), &st));
                         let mut ui_visible = false;
                         if let Some(pair) = overlay.borrow().clone() {
                             let _ = cx.update_window(pair.0, |_, window, cx| {

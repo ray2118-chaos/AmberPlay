@@ -86,6 +86,7 @@ impl Overlay {
                 _ => return,
             }
         }
+        self.sync_hud();
         cx.notify();
     }
 

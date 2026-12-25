@@ -15,6 +15,7 @@ use gpui_kit::*;
 use parking_lot::RwLock;
 
 use crate::hotkeys::Hotkeys;
+use crate::hud::{Hud, HudState};
 use crate::settings::{SettingsSection, mods_from_gpui, vk_from_key_name};
 use crate::theme::{self, Colors, FONT, Scale, rgba8};
 
@@ -35,6 +36,7 @@ pub struct Overlay {
     pub st: EngineStatus,
     engine: Rc<RefCell<Option<Engine>>>,
     hotkeys: Arc<Hotkeys>,
+    hud: Arc<Hud>,
     pub page: Page,
     pub open_tile: Option<usize>,
     pub selected_section: Option<SettingsSection>,
@@ -60,6 +62,7 @@ impl Overlay {
         cfg: Arc<RwLock<Config>>,
         engine: Rc<RefCell<Option<Engine>>>,
         hotkeys: Arc<Hotkeys>,
+        hud: Arc<Hud>,
         show: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -80,6 +83,7 @@ impl Overlay {
             st,
             engine,
             hotkeys,
+            hud,
             page: Page::Front,
             open_tile: None,
             selected_section: None,
@@ -139,8 +143,13 @@ impl Overlay {
         if hk_changed && self.editing_hotkey.is_none() {
             self.hotkeys.apply(&snapshot.shortcuts, self.visible);
         }
+        self.hud.sync(HudState::from_cfg_status(&snapshot, &self.st));
         self.send(EngineCommand::UpdateConfig(Box::new(snapshot)));
         cx.notify();
+    }
+
+    pub fn sync_hud(&self) {
+        self.hud.sync(HudState::from_cfg_status(&self.cfg.read(), &self.st));
     }
 
     pub fn commit_config(&mut self) {
