@@ -256,7 +256,11 @@ impl Overlay {
                     })),
             )
             .child(self.cell(g, ui, "r-cam", 1300.0, 320.0, 80.0, 80.0, false))
-            .child(self.cell(g, ui, "r-settings", 1380.0, 320.0, 80.0, 80.0, false))
+            .child(
+                self.cell(g, ui, "r-settings", 1380.0, 320.0, 80.0, 80.0, false).on_click(
+                    cx.listener(|this, _, _, cx| this.open_settings(cx)),
+                ),
+            )
             .child(svg_at(g, "menu/gallery.svg", 1252.0, 212.0, 1307.0, 267.0))
             .child(text(g, "Gallery", 1324.0, 222.0, 22.0, true, white, false))
             .child(text(g, items_label, 1324.0, 249.0, 13.0, false, grey(STATUS_GREY), false))
