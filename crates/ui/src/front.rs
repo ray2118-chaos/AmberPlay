@@ -158,14 +158,14 @@ impl Overlay {
                     .h(g.l(240.0))
                     .bg(rgba8(0, 0, 0, PANEL_ALPHA)),
             )
-            // Right panel backdrop (bottom-aligned to y = 400 so dropdowns share y = 400).
+            // Right panel backdrop (same y = 160..400 height as the 3 centre tiles).
             .child(
                 div()
                     .absolute()
                     .left(g.x(1220.0))
-                    .top(g.y(240.0))
+                    .top(g.y(160.0))
                     .w(g.l(240.0))
-                    .h(g.l(160.0))
+                    .h(g.l(240.0))
                     .bg(rgba8(0, 0, 0, PANEL_ALPHA)),
             );
 
@@ -206,7 +206,7 @@ impl Overlay {
                     1 => svg_at(g, "menu/record.svg", 777.0, 236.0, 874.0, 328.0)
                         .text_color(color)
                         .into_any_element(),
-                    _ => svg_at(g, "menu/screenshot_tile.svg", 1012.0, 231.0, 1108.0, 327.0)
+                    _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 236.0, 1105.0, 327.0)
                         .text_color(color)
                         .into_any_element(),
                 })
@@ -222,17 +222,31 @@ impl Overlay {
                 ));
         }
 
-        // Right column: Gallery on top; Mic, Camera (off), Settings below.
+        // Right column: taller Gallery (240x160) on top; Mic, Camera (off), Settings (3x 80x80) below.
         let videos = paths::videos_root();
         let mic_on = !mic_muted;
+        let items_label = if self.gallery_count == 1 {
+            "1 item".to_string()
+        } else {
+            format!("{} items", self.gallery_count)
+        };
         page = page
             .child(
-                self.cell(g, ui, "r-gallery", 1220.0, 240.0, 240.0, 80.0, false).on_click(
+                self.cell(g, ui, "r-gallery", 1220.0, 160.0, 240.0, 160.0, false).on_click(
                     cx.listener(move |this, _, _, cx| {
                         open_folder(&videos);
                         this.hide(cx);
                     }),
                 ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(g.x(1220.0))
+                    .top(g.y(320.0))
+                    .w(g.l(240.0))
+                    .h(px(1.0))
+                    .bg(rgba8(40, 40, 40, 255)),
             )
             .child(
                 self.cell(g, ui, "r-mic", 1220.0, 320.0, 80.0, 80.0, self.open_tile == Some(MIC))
@@ -243,8 +257,9 @@ impl Overlay {
             )
             .child(self.cell(g, ui, "r-cam", 1300.0, 320.0, 80.0, 80.0, false))
             .child(self.cell(g, ui, "r-settings", 1380.0, 320.0, 80.0, 80.0, false))
-            .child(svg_at(g, "menu/gallery.svg", 1247.0, 260.0, 1286.0, 299.0))
-            .child(text(g, "Gallery", 1300.0, 273.0, BOLD, true, white, false))
+            .child(svg_at(g, "menu/gallery.svg", 1252.0, 212.0, 1307.0, 267.0))
+            .child(text(g, "Gallery", 1324.0, 222.0, 22.0, true, white, false))
+            .child(text(g, items_label, 1324.0, 249.0, 13.0, false, grey(STATUS_GREY), false))
             .child(
                 svg_at(
                     g,

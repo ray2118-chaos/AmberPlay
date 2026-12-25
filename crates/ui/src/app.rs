@@ -31,6 +31,7 @@ pub struct Overlay {
     engine: Option<Engine>,
     hotkeys: Arc<Hotkeys>,
     pub open_tile: Option<usize>,
+    pub gallery_count: usize,
     focus: FocusHandle,
     hwnd: isize,
     pub visible: bool,
@@ -76,6 +77,7 @@ impl Overlay {
             engine: Some(engine),
             hotkeys,
             open_tile: None,
+            gallery_count: 0,
             focus: cx.focus_handle(),
             hwnd,
             visible: false,
@@ -118,6 +120,7 @@ impl Overlay {
         crate::cover_monitor(self.hwnd, x, y, w, h, take_focus);
 
         self.open_tile = None;
+        self.gallery_count = count_media_items();
         self.visible = true;
         if let Some(ref e) = self.engine {
             self.st = e.status();
@@ -274,4 +277,34 @@ impl Render for Overlay {
             .child(page)
             .into_any_element()
     }
+}
+
+fn count_media_items() -> usize {
+    fn count_dir(dir: &std::path::Path, depth: u8) -> usize {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut total = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth > 0 {
+                    total += count_dir(&path, depth - 1);
+                }
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "mp4" | "mkv" | "mov" | "avi" | "webm" | "png" | "jpg" | "jpeg" | "webp"
+            ) {
+                total += 1;
+            }
+        }
+        total
+    }
+    count_dir(&amberplay_core::paths::videos_root(), 2)
+        + count_dir(&amberplay_core::paths::screenshots_dir(), 2)
 }
