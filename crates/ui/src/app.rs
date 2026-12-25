@@ -278,13 +278,26 @@ impl AmberPlayApp {
         }
     }
 
-    fn render_home(&self, cx: &mut Context<Self>) -> Div {
+    fn render_home(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let vp = window.viewport_size();
+        let sf = window.scale_factor();
+        let w_phys = f32::from(vp.width) * sf;
+        let h_phys = f32::from(vp.height) * sf;
+        let k = (h_phys / 1080.0).max(0.5);
+        let mid = w_phys / 2.0;
+
+        // Exact 1920x1080 reference coordinate mapping (scales cleanly across DPI & resolution).
+        let gx = |v: f32| px((mid + (v - 960.0) * k).round() / sf);
+        let gy = |v: f32| px((v * k).round() / sf);
+        let gl = |v: f32| px((v * k).round() / sf);
+        let gf = |v: f32| px(v * k / sf);
+
         let st = &self.status;
         let accent = theme::accent();
-        let cap_label = st
-            .active_capture
-            .map(ActiveCaptureMethod::label)
-            .unwrap_or("Auto (DXGI / WGC)");
+        let white = theme::text();
+        let grey_status = theme::text_status();
+        let grey_hk = theme::text_hotkey();
+
         let rec_status = if st.recording && st.recording_paused {
             "Paused"
         } else if st.recording {
@@ -297,146 +310,203 @@ impl AmberPlayApp {
         } else {
             "Off".into()
         };
+        let cap_label = st
+            .active_capture
+            .map(|m| match m {
+                ActiveCaptureMethod::Dxgi => "DXGI",
+                ActiveCaptureMethod::Wgc => "WGC",
+            })
+            .unwrap_or("Auto");
 
-        let tile = |id: &'static str,
-                    title: &'static str,
-                    icon_path: &'static str,
-                    status_txt: String,
-                    active: bool,
-                    open: bool| {
-            let icon_color = if active { accent } else { theme::text() };
-            v_flex()
-                .id(id)
-                .w(px(240.0))
-                .h(px(240.0))
-                .items_center()
-                .justify_between()
-                .py(px(24.0))
-                .bg(if open { theme::panel_solid() } else { rgba(0) })
-                .border_3()
-                .border_color(transparent_black())
-                .when(open, |d| d.border_color(accent))
-                .hover(move |s| s.bg(theme::panel_solid()).border_color(accent))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::text())
-                        .child(title),
-                )
-                .child(svg().path(icon_path).size(px(96.0)).text_color(icon_color))
-                .child(
-                    div()
-                        .text_size(px(15.0))
-                        .text_color(if active { accent } else { theme::text_status() })
-                        .child(status_txt),
-                )
-        };
-
-        let side_row = |id: &'static str, title: &'static str, sub: &'static str, icon_path: &'static str| {
-            h_flex()
-                .id(id)
-                .w(px(240.0))
-                .h(px(80.0))
-                .px(px(24.0))
-                .gap(px(16.0))
-                .items_center()
-                .border_3()
-                .border_color(transparent_black())
-                .hover(move |s| s.bg(theme::panel_solid()).border_color(accent))
-                .cursor_pointer()
-                .child(svg().path(icon_path).size(px(32.0)).text_color(theme::text()))
-                .child(
-                    v_flex()
-                        .gap(px(1.0))
-                        .child(
-                            div()
-                                .text_size(px(18.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme::text())
-                                .child(title),
-                        )
-                        .when(!sub.is_empty(), |d| {
-                            d.child(div().text_size(px(11.0)).text_color(theme::text_hotkey()).child(sub))
-                        }),
-                )
-        };
-
-        let icon_sq = |id: &'static str, icon_path: &'static str, tint: Rgba, open: bool| {
+        let cell = |id: &'static str, x0: f32, y0: f32, cw: f32, ch: f32, open: bool| {
             div()
                 .id(id)
-                .size(px(80.0))
+                .absolute()
+                .left(gx(x0))
+                .top(gy(y0))
+                .w(gl(cw))
+                .h(gl(ch))
+                .border(gl(3.0))
+                .border_color(if open && ch < 120.0 { accent } else { rgba(0) })
+                .when(open, |d| d.bg(theme::panel_solid()))
+                .when(!open, |d| d.hover(move |s| s.bg(theme::panel_solid()).border_color(accent)))
+                .cursor_pointer()
+        };
+
+        let icon_at = |path: &'static str, x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba| {
+            svg()
+                .path(path)
+                .absolute()
+                .left(gx(x0))
+                .top(gy(y0))
+                .w(gl(x1 - x0))
+                .h(gl(y1 - y0))
+                .text_color(color)
+        };
+
+        let label_left = |s: &'static str, x: f32, y: f32, size: f32, bold: bool, color: Rgba| {
+            let d = div()
+                .absolute()
+                .left(gx(x))
+                .top(gy(y))
+                .text_size(gf(size))
+                .line_height(gf(size))
+                .text_color(color)
+                .whitespace_nowrap()
+                .child(s);
+            if bold { d.font_weight(FontWeight::BOLD) } else { d }
+        };
+
+        let label_center = |s: String, cx_ref: f32, y: f32, size: f32, bold: bool, color: Rgba| {
+            let d = div()
+                .absolute()
+                .left(gx(cx_ref) - gl(120.0))
+                .top(gy(y))
+                .w(gl(240.0))
                 .flex()
-                .items_center()
                 .justify_center()
-                .bg(if open { theme::panel_solid() } else { rgba(0) })
-                .border_3()
-                .border_color(if open { accent } else { rgba(0) })
-                .hover(move |s| s.bg(theme::panel_solid()).border_color(accent))
-                .cursor_pointer()
-                .child(svg().path(icon_path).size(px(30.0)).text_color(tint))
+                .text_size(gf(size))
+                .line_height(gf(size))
+                .text_color(color)
+                .whitespace_nowrap()
+                .child(s);
+            if bold { d.font_weight(FontWeight::BOLD) } else { d }
         };
 
-        let menu_row = |id: &'static str, label: &'static str, hotkey: &'static str, top_line: bool| {
-            h_flex()
-                .id(id)
-                .w(px(240.0))
-                .h(px(44.0))
-                .px(px(16.0))
-                .items_center()
-                .justify_between()
-                .bg(theme::panel_solid())
-                .border_3()
-                .border_color(transparent_black())
-                .when(top_line, |d| d.border_t_1().border_color(theme::hairline()))
-                .hover(move |s| s.border_color(accent))
-                .cursor_pointer()
-                .child(div().text_size(px(15.0)).text_color(theme::text()).child(label))
-                .child(div().text_size(px(11.0)).text_color(theme::text_hotkey()).child(hotkey))
-        };
+        let mut page = div().absolute().top_0().left_0().size_full();
 
-        let mut center_col = v_flex().items_start();
-        center_col = center_col.child(
-            h_flex()
-                .w(px(720.0))
-                .h(px(240.0))
-                .bg(theme::panel())
-                .child(
-                    tile("tile-replay", "Instant Replay", "icons/replay.svg", replay_status, st.replay_running, self.open_menu == Some(0))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_menu = if this.open_menu == Some(0) { None } else { Some(0) };
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    tile("tile-record", "Record", "icons/record.svg", rec_status.into(), st.recording, self.open_menu == Some(1))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_menu = if this.open_menu == Some(1) { None } else { Some(1) };
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    tile("tile-shot", "Screenshot", "icons/screenshot.svg", "Capture Screen".into(), false, self.open_menu == Some(2))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_menu = if this.open_menu == Some(2) { None } else { Some(2) };
-                            cx.notify();
-                        })),
-                ),
-        );
+        // Three sharp translucent black panels at y = 160..400.
+        for (x0, x1) in [(320.0, 560.0), (600.0, 1320.0), (1360.0, 1600.0)] {
+            page = page.child(
+                div()
+                    .absolute()
+                    .left(gx(x0))
+                    .top(gy(160.0))
+                    .w(gl(x1 - x0))
+                    .h(gl(240.0))
+                    .bg(theme::panel()),
+            );
+        }
 
-        // Dropdown menu directly underneath the open tile (just like the reference screenshot).
+        // Left column: Screenshot / Window / Settings (Screenshots)
+        page = page
+            .child(cell("l-shot", 320.0, 160.0, 240.0, 80.0, false).on_click(cx.listener(|this, _, _, _| {
+                this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::Monitor, output: None });
+            })))
+            .child(cell("l-win", 320.0, 240.0, 240.0, 80.0, false).on_click(cx.listener(|this, _, _, _| {
+                this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::FocusedWindow, output: None });
+            })))
+            .child(cell("l-set", 320.0, 320.0, 240.0, 80.0, false).on_click(cx.listener(|this, _, _, cx| {
+                this.open_menu = None;
+                this.view = View::Settings(SettingsTab::Image);
+                cx.notify();
+            })))
+            .child(icon_at("icons/screenshot.svg", 349.0, 182.0, 385.0, 218.0, white))
+            .child(label_left("Screenshot", 401.0, 183.0, 17.9, true, white))
+            .child(label_left("Alt+F1", 401.0, 207.0, 11.4, false, grey_hk))
+            .child(icon_at("icons/window.svg", 347.0, 262.0, 387.0, 298.0, white))
+            .child(label_left("Window", 401.0, 263.0, 17.9, true, white))
+            .child(label_left("Alt+Shift+F1", 401.0, 287.0, 11.4, false, grey_hk))
+            .child(icon_at("icons/gear.svg", 348.0, 341.0, 386.0, 379.0, white))
+            .child(label_left("Settings", 401.0, 343.0, 17.9, true, white))
+            .child(label_left("Screenshots", 401.0, 367.0, 11.4, false, grey_hk));
+
+        // Center 3 tiles: Instant Replay (600), Record (840), Screenshot (1080)
+        let tiles = [
+            ("tile-replay", "Instant Replay", "icons/replay.svg", replay_status, st.replay_running, 600.0f32, 0usize),
+            ("tile-record", "Record", "icons/record.svg", rec_status.into(), st.recording, 840.0f32, 1usize),
+            ("tile-shot", "Screenshot", "icons/screenshot.svg", "Capture Screen".into(), false, 1080.0f32, 2usize),
+        ];
+        for (id, title, icon, status_txt, active, x0, idx) in tiles {
+            let open = self.open_menu == Some(idx);
+            let tcx = x0 + 120.0;
+            let icon_color = if active { accent } else { white };
+            page = page
+                .child(cell(id, x0, 160.0, 240.0, 240.0, open).on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_menu = if this.open_menu == Some(idx) { None } else { Some(idx) };
+                    cx.notify();
+                })))
+                .when(open, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(gx(x0))
+                            .top(gy(160.0))
+                            .w(gl(240.0))
+                            .h(gl(3.0))
+                            .bg(accent),
+                    )
+                })
+                .child(label_center(title.into(), tcx, 183.0, 17.9, true, white))
+                .child(icon_at(icon, tcx - 48.0, 232.0, tcx + 48.0, 328.0, icon_color))
+                .child(label_center(status_txt, tcx, 361.0, 15.6, active, if active { accent } else { grey_status }));
+        }
+
+        // Right column: Capture mode / Gallery / Mic, Cam, Settings
+        page = page
+            .child(cell("r-cap", 1360.0, 160.0, 240.0, 80.0, false).on_click(cx.listener(|this, _, _, cx| {
+                this.open_menu = None;
+                this.view = View::Settings(SettingsTab::Video);
+                cx.notify();
+            })))
+            .child(cell("r-gal", 1360.0, 240.0, 240.0, 80.0, false).on_click(cx.listener(|this, _, _, cx| {
+                this.open_gallery();
+                this.hide(cx);
+            })))
+            .child(cell("r-mic", 1360.0, 320.0, 80.0, 80.0, false).on_click(cx.listener(|this, _, _, cx| {
+                let next = !this.status.mic_muted;
+                this.engine.send(EngineCommand::SetMicMuted(next));
+                this.edit_cfg(cx, |c| c.audio.mic_muted = next);
+            })))
+            .child(cell("r-cam", 1440.0, 320.0, 80.0, 80.0, false))
+            .child(cell("r-set", 1520.0, 320.0, 80.0, 80.0, false).on_click(cx.listener(|this, _, _, cx| {
+                this.open_menu = None;
+                this.view = View::Settings(SettingsTab::Video);
+                cx.notify();
+            })))
+            .child(icon_at("icons/region.svg", 1391.0, 184.0, 1423.0, 216.0, white))
+            .child(label_left(cap_label, 1440.0, 190.0, 17.9, true, white))
+            .child(icon_at("icons/gallery.svg", 1387.0, 260.0, 1427.0, 300.0, white))
+            .child(label_left("Gallery", 1440.0, 271.0, 17.9, true, white))
+            .child(icon_at(
+                if st.mic_muted { "icons/mic_off.svg" } else { "icons/mic.svg" },
+                1382.0,
+                342.0,
+                1418.0,
+                378.0,
+                if st.mic_muted { grey_status } else { white },
+            ))
+            .child(icon_at("icons/cam_off.svg", 1462.0, 342.0, 1498.0, 378.0, grey_status))
+            .child(icon_at("icons/gear.svg", 1542.0, 342.0, 1578.0, 378.0, white));
+
+        // Open dropdown directly beneath the active tile (exact 44px rows).
         if let Some(open) = self.open_menu {
-            let offset_x = match open {
-                0 => 0.0,
-                1 => 240.0,
-                _ => 480.0,
+            let x0 = 600.0 + 240.0 * open as f32;
+            let row = |id: &'static str, idx: usize, label: &'static str, hk: &'static str| {
+                let y = 400.0 + 44.0 * idx as f32;
+                h_flex()
+                    .id(id)
+                    .absolute()
+                    .left(gx(x0))
+                    .top(gy(y))
+                    .w(gl(240.0))
+                    .h(gl(44.0))
+                    .px(gl(18.0))
+                    .items_center()
+                    .justify_between()
+                    .bg(theme::panel_solid())
+                    .border(gl(3.0))
+                    .border_color(rgba(0))
+                    .when(idx > 0, |d| d.border_t_1().border_color(theme::hairline()))
+                    .hover(move |s| s.border_color(accent))
+                    .cursor_pointer()
+                    .child(div().text_size(gf(15.6)).text_color(white).child(label))
+                    .child(div().text_size(gf(11.4)).text_color(grey_hk).child(hk))
             };
-            let menu = match open {
-                0 => v_flex()
-                    .ml(px(offset_x))
-                    .child(
-                        menu_row("m-rp-tog", if st.replay_running { "Turn off" } else { "Turn on" }, "Alt+Shift+F10", false)
+            match open {
+                0 => {
+                    page = page.child(
+                        row("m-rp-tog", 0, if st.replay_running { "Turn off" } else { "Turn on" }, "Alt+Shift+F10")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_menu = None;
                                 if this.status.replay_running {
@@ -446,23 +516,25 @@ impl AmberPlayApp {
                                 }
                                 cx.notify();
                             })),
-                    )
-                    .when(st.replay_running, |d| {
-                        d.child(menu_row("m-rp-save", "Save", "Alt+F10", true).on_click(cx.listener(|this, _, _, cx| {
+                    );
+                    let mut next = 1;
+                    if st.replay_running {
+                        page = page.child(row("m-rp-save", next, "Save", "Alt+F10").on_click(cx.listener(|this, _, _, cx| {
                             this.open_menu = None;
                             this.engine.send(EngineCommand::SaveReplay { seconds: None });
                             cx.notify();
-                        })))
-                    })
-                    .child(menu_row("m-rp-set", "Settings", "", true).on_click(cx.listener(|this, _, _, cx| {
+                        })));
+                        next += 1;
+                    }
+                    page = page.child(row("m-rp-set", next, "Settings", "").on_click(cx.listener(|this, _, _, cx| {
                         this.open_menu = None;
                         this.view = View::Settings(SettingsTab::Video);
                         cx.notify();
-                    }))),
-                1 => v_flex()
-                    .ml(px(offset_x))
-                    .child(
-                        menu_row("m-rc-tog", if st.recording { "Stop and save" } else { "Start" }, "Alt+F9", false)
+                    })));
+                }
+                1 => {
+                    page = page.child(
+                        row("m-rc-tog", 0, if st.recording { "Stop and save" } else { "Start" }, "Alt+F9")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_menu = None;
                                 if this.status.recording {
@@ -472,143 +544,47 @@ impl AmberPlayApp {
                                 }
                                 cx.notify();
                             })),
-                    )
-                    .when(st.recording, |d| {
-                        d.child(
-                            menu_row("m-rc-pause", if st.recording_paused { "Resume" } else { "Pause" }, "Alt+F7", true)
+                    );
+                    let mut next = 1;
+                    if st.recording {
+                        page = page.child(
+                            row("m-rc-pause", next, if st.recording_paused { "Resume" } else { "Pause" }, "Alt+F7")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_menu = None;
                                     this.engine.send(EngineCommand::TogglePause);
                                     cx.notify();
                                 })),
-                        )
-                    })
-                    .child(menu_row("m-rc-set", "Settings", "", true).on_click(cx.listener(|this, _, _, cx| {
+                        );
+                        next += 1;
+                    }
+                    page = page.child(row("m-rc-set", next, "Settings", "").on_click(cx.listener(|this, _, _, cx| {
                         this.open_menu = None;
                         this.view = View::Settings(SettingsTab::Video);
                         cx.notify();
-                    }))),
-                2 => v_flex()
-                    .ml(px(offset_x))
-                    .child(menu_row("m-ss-mon", "Full Screen", "Alt+F1", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.open_menu = None;
-                        this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::Monitor, output: None });
-                        cx.notify();
-                    })))
-                    .child(menu_row("m-ss-win", "Focused Window", "Alt+Shift+F1", true).on_click(cx.listener(|this, _, _, cx| {
-                        this.open_menu = None;
-                        this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::FocusedWindow, output: None });
-                        cx.notify();
-                    })))
-                    .child(menu_row("m-ss-set", "Settings", "", true).on_click(cx.listener(|this, _, _, cx| {
-                        this.open_menu = None;
-                        this.view = View::Settings(SettingsTab::Image);
-                        cx.notify();
-                    }))),
-                _ => v_flex(),
-            };
-            if open <= 2 {
-                center_col = center_col.child(menu);
+                    })));
+                }
+                _ => {
+                    page = page
+                        .child(row("m-ss-mon", 0, "Full Screen", "Alt+F1").on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = None;
+                            this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::Monitor, output: None });
+                            cx.notify();
+                        })))
+                        .child(row("m-ss-win", 1, "Focused Window", "Alt+Shift+F1").on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = None;
+                            this.engine.send(EngineCommand::TakeScreenshot { mode: ScreenshotMode::FocusedWindow, output: None });
+                            cx.notify();
+                        })))
+                        .child(row("m-ss-set", 2, "Settings", "").on_click(cx.listener(|this, _, _, cx| {
+                            this.open_menu = None;
+                            this.view = View::Settings(SettingsTab::Image);
+                            cx.notify();
+                        })));
+                }
             }
         }
 
-        // Exact 3-panel top layout from the reference screenshot (positioned at y=160 scaled cleanly).
-        h_flex()
-            .w_full()
-            .pt(px(96.0))
-            .justify_center()
-            .items_start()
-            .gap(px(40.0))
-            // Left panel (240x240)
-            .child(
-                v_flex()
-                    .w(px(240.0))
-                    .h(px(240.0))
-                    .bg(theme::panel())
-                    .child(
-                        side_row("l-shot", "Screenshot", "Alt+F1", "icons/screenshot.svg").on_click(
-                            cx.listener(|this, _, _, _| {
-                                this.engine.send(EngineCommand::TakeScreenshot {
-                                    mode: ScreenshotMode::Monitor,
-                                    output: None,
-                                });
-                            }),
-                        ),
-                    )
-                    .child(
-                        side_row("l-win", "Window", "Alt+Shift+F1", "icons/window.svg").on_click(
-                            cx.listener(|this, _, _, _| {
-                                this.engine.send(EngineCommand::TakeScreenshot {
-                                    mode: ScreenshotMode::FocusedWindow,
-                                    output: None,
-                                });
-                            }),
-                        ),
-                    )
-                    .child(
-                        side_row("l-set", "Settings", "Screenshots", "icons/gear.svg").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.open_menu = None;
-                                this.view = View::Settings(SettingsTab::Image);
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
-            // Center 3-tile panel (720x240) + dropdown
-            .child(center_col)
-            // Right panel (240x240)
-            .child(
-                v_flex()
-                    .w(px(240.0))
-                    .h(px(240.0))
-                    .bg(theme::panel())
-                    .child(
-                        side_row("r-mode", "Capture", cap_label, "icons/region.svg").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.open_menu = None;
-                                this.view = View::Settings(SettingsTab::Video);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        side_row("r-gallery", "Gallery", "", "icons/gallery.svg").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.open_gallery();
-                                this.hide(cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        h_flex()
-                            .w(px(240.0))
-                            .h(px(80.0))
-                            .child(
-                                icon_sq(
-                                    "r-mic",
-                                    if st.mic_muted { "icons/mic_off.svg" } else { "icons/mic.svg" },
-                                    if st.mic_muted { theme::text_muted() } else { theme::text() },
-                                    false,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let next = !this.status.mic_muted;
-                                    this.engine.send(EngineCommand::SetMicMuted(next));
-                                    this.edit_cfg(cx, |c| c.audio.mic_muted = next);
-                                })),
-                            )
-                            .child(icon_sq("r-cam", "icons/cam_off.svg", theme::text_muted(), false))
-                            .child(
-                                icon_sq("r-set", "icons/gear.svg", theme::text(), false).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.open_menu = None;
-                                        this.view = View::Settings(SettingsTab::Video);
-                                        cx.notify();
-                                    }),
-                                ),
-                            ),
-                    ),
-            )
+        page
     }
 
     fn render_settings(&mut self, tab: SettingsTab, cx: &mut Context<Self>) -> Div {
@@ -1067,12 +1043,13 @@ impl AmberPlayApp {
 }
 
 impl Render for AmberPlayApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.visible {
             return div().id("amberplay-root").size_full();
         }
+        let is_home = matches!(self.view, View::Home);
         let body = match self.view {
-            View::Home => self.render_home(cx),
+            View::Home => self.render_home(window, cx),
             View::Settings(tab) => self.render_settings(tab, cx),
         };
         div()
@@ -1119,6 +1096,10 @@ impl Render for AmberPlayApp {
                             .on_click(cx.listener(|this, _, _, cx| this.hide(cx))),
                     ),
             )
-            .child(div().pt(px(80.0)).size_full().child(body))
+            .child(if is_home {
+                div().absolute().top_0().left_0().size_full().child(body)
+            } else {
+                div().pt(px(80.0)).size_full().child(body)
+            })
     }
 }
