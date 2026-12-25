@@ -1,0 +1,13 @@
+[package]
+name = "amberplay-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+amberplay-core = { path = "../core" }
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+image.workspace = true
+windows-core.workspace = true
+windows.workspace = true

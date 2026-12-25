@@ -1,0 +1,9 @@
+/target
+*.mp4
+*.mkv
+*.png
+*.jpg
+*.webp
+*.log
+.DS_Store
+Thumbs.db

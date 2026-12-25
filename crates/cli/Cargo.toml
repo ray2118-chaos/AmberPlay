@@ -1,0 +1,13 @@
+[package]
+name = "amberplay-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "amberplay-cli"
+path = "src/main.rs"
+
+[dependencies]
+amberplay-core = { path = "../core" }
+amberplay-engine = { path = "../engine" }
