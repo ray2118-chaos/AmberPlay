@@ -61,6 +61,31 @@ impl Overlay {
         let pos_x = (inner_w - group_w).max(0.0) * gen.hud_x.clamp(0.0, 1.0);
         let pos_y = (inner_h - group_h).max(0.0) * gen.hud_y.clamp(0.0, 1.0);
 
+        // Camera PiP preview footprint anchored bottom-left (scaled relative to 1920px desktop).
+        let cam_preview_w = (gen.camera_size_px / 1920.0 * inner_w).clamp(16.0, inner_w * 0.45);
+        let cam_preview_h = cam_preview_w * 9.0 / 16.0;
+        let cam_margin = 4.0f32;
+        let cam_preview = div()
+            .absolute()
+            .left(g.l(cam_margin))
+            .bottom(g.l(cam_margin))
+            .w(g.l(cam_preview_w))
+            .h(g.l(cam_preview_h))
+            .rounded(g.l(3.0))
+            .bg(rgba8(8, 10, 14, 210))
+            .border(px(1.0))
+            .border_color(if cam_on { ui.c.tint } else { rgba8(95, 102, 112, 220) })
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                svg()
+                    .path("menu/camera.svg")
+                    .w(g.l((cam_preview_h * 0.42).clamp(8.0, 18.0)))
+                    .h(g.l((cam_preview_h * 0.42).clamp(8.0, 18.0)))
+                    .text_color(if cam_on { theme::white() } else { rgba8(135, 140, 148, 255) }),
+            );
+
         let badge_group = div()
             .absolute()
             .left(g.l(pos_x))
@@ -149,6 +174,20 @@ impl Overlay {
                                         format!("{} px", gen.hud_size_px.round() as i32),
                                         cx,
                                     )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(self.field_label(g, "Camera size (120–520 px):"))
+                                    .child(self.slider(
+                                        g,
+                                        ui,
+                                        "cam-size",
+                                        (gen.camera_size_px - 120.0) / (520.0 - 120.0),
+                                        format!("{} px", gen.camera_size_px.round() as i32),
+                                        cx,
+                                    )),
                             ),
                     )
                     // Monitor preview with real HUD icon badges.
@@ -169,6 +208,7 @@ impl Overlay {
                                     .border(g.l(mon_pad))
                                     .border_color(rgba8(10, 12, 16, 255))
                                     .overflow_hidden()
+                                    .child(cam_preview)
                                     .when(gen.hud_enabled, |d| d.child(badge_group)),
                             )
                             .child(div().w(g.l(18.0)).h(g.l(18.0)).bg(rgba8(14, 16, 20, 255)))

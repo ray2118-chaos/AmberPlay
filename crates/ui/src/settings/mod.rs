@@ -81,6 +81,11 @@ impl Overlay {
                 "hud-x" => c.general.hud_x = t,
                 "hud-y" => c.general.hud_y = t,
                 "hud-size" => c.general.hud_size_px = (12.0 + t * (96.0 - 12.0)).round(),
+                "cam-size" => {
+                    let w = (120.0 + t * (520.0 - 120.0)).round();
+                    c.general.camera_size_px = w;
+                    self.camera.set_size(w as u32);
+                }
                 "rp-len" => c.video.replay_seconds = (5.0 + t * (1200.0 - 5.0)).round() as u32,
                 "vid-br" => {
                     let mbps = (1.0 + t * (130.0 - 1.0)).round() as u32;

@@ -18,6 +18,7 @@ mod settings;
 mod startup;
 mod theme;
 mod tray;
+mod tray_menu;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -74,6 +75,7 @@ pub fn trigger_region_screenshot(accent_rgb: [u8; 3]) {
     });
 }
 
+/// Ensures only one AmberPlay process runs; signals the existing instance to show its overlay.
 fn claim_single_instance() -> bool {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent};
@@ -103,6 +105,7 @@ fn listen_for_relaunch(tx: futures::channel::mpsc::UnboundedSender<UiMsg>) {
     });
 }
 
+/// Asks Windows to move unused pages out of the process working set when idle/hidden.
 pub fn trim_working_set() {
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     unsafe {
@@ -299,6 +302,7 @@ pub fn apply_theme(window: &mut Window, cx: &mut App) {
 
 type OverlaySlot = Rc<RefCell<Option<(AnyWindowHandle, WeakEntity<app::Overlay>)>>>;
 
+/// Lazily creates the transparent GPUI overlay window on first show (skipped on `--minimized`).
 fn ensure_overlay_window(
     slot: &OverlaySlot,
     opening: &Rc<Cell<bool>>,
@@ -352,6 +356,7 @@ fn ensure_overlay_window(
     .detach();
 }
 
+/// Maps background engine events into toast notifications filtered by user preferences.
 fn notice_from_event(ev: amberplay_core::EngineEvent, c: &Config) -> Option<notifications::Notice> {
     use amberplay_core::EngineEvent;
     use notifications::Notice;
@@ -389,11 +394,13 @@ fn main() {
     let start_shown = !args.iter().any(|a| a == "--minimized" || a == "--startup");
 
     let cfg = Arc::new(RwLock::new(Config::load()));
+    let init_accent = theme::parse_hex_rgb(&cfg.read().general.accent_color);
+    let init_cam_w = cfg.read().general.camera_size_px.round() as u32;
     notifications::set_capture_hidden(cfg.read().general.hide_ui_from_capture);
     notifications::set_speed(&cfg.read().general.notification_speed);
-    notifications::set_accent(theme::parse_hex_rgb(&cfg.read().general.accent_color));
+    notifications::set_accent(init_accent);
     let notifier = notifications::Notifier::spawn();
-    let camera_handle = Arc::new(camera::Camera::new());
+    let camera_handle = Arc::new(camera::Camera::new(init_cam_w));
     camera_handle.set_capture_hidden(cfg.read().general.hide_ui_from_capture);
     let engine = Rc::new(RefCell::new(Some(Engine::spawn(cfg.read().clone()))));
     let initial_st = engine.borrow().as_ref().map(|e| e.status()).unwrap_or_default();
@@ -428,7 +435,7 @@ fn main() {
 
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        let tray = Rc::new(RefCell::new(tray::Tray::new().ok()));
+        let tray = Rc::new(RefCell::new(tray::Tray::new(init_accent).ok()));
         let overlay: OverlaySlot = Rc::new(RefCell::new(None));
         let opening = Rc::new(Cell::new(false));
 
@@ -634,6 +641,7 @@ fn main() {
                             });
                         }
                         if let Some(ref mut t) = *tray.borrow_mut() {
+                            t.set_accent(theme::parse_hex_rgb(&cfg.read().general.accent_color));
                             t.sync(&st, ui_visible);
                         }
                         false

@@ -427,6 +427,8 @@ pub struct GeneralConfig {
     pub hud_y: f32,
     /// HUD icon size in pixels (min 12).
     pub hud_size_px: f32,
+    /// Floating webcam PiP preview width in pixels (16:9 height derived automatically).
+    pub camera_size_px: f32,
     /// `false` = vertical column, `true` = horizontal row.
     pub hud_horizontal: bool,
     pub hud_show_record: bool,
@@ -456,6 +458,7 @@ impl Default for GeneralConfig {
             hud_x: 0.98,
             hud_y: 0.02,
             hud_size_px: 20.0,
+            camera_size_px: 256.0,
             hud_horizontal: false,
             hud_show_record: true,
             hud_show_replay: true,
@@ -533,6 +536,7 @@ impl Config {
         self.general.hud_x = self.general.hud_x.clamp(0.0, 1.0);
         self.general.hud_y = self.general.hud_y.clamp(0.0, 1.0);
         self.general.hud_size_px = self.general.hud_size_px.clamp(12.0, 96.0);
+        self.general.camera_size_px = self.general.camera_size_px.clamp(120.0, 520.0);
     }
 }
 

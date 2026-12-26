@@ -210,11 +210,11 @@ impl Overlay {
             format!("Recording • {elapsed_str}")
         };
         let tiles = [
-            ("Instant Replay", hk(sc.toggle_replay), replay_on, replay_status),
-            ("Record", hk(sc.toggle_recording), recording, record_status),
-            ("Screenshot", hk(sc.screenshot_monitor), false, "Capture".into()),
+            ("Instant Replay", replay_on, replay_status),
+            ("Record", recording, record_status),
+            ("Screenshot", false, "Capture".into()),
         ];
-        for (i, (title, title_hk, active, status)) in tiles.into_iter().enumerate() {
+        for (i, (title, active, status)) in tiles.into_iter().enumerate() {
             let x0 = 460.0 + 240.0 * i as f32;
             let tile_cx = x0 + 120.0;
             let open = self.open_tile == Some(i);
@@ -227,18 +227,15 @@ impl Overlay {
                             cx.notify();
                         })),
                 )
-                .child(text(g, title, tile_cx, 178.0, BOLD, true, white, true))
-                .when(!title_hk.is_empty(), |d| {
-                    d.child(text(g, title_hk, tile_cx, 203.0, HOTKEY, false, grey(HOTKEY_GREY), true))
-                })
+                .child(text(g, title, tile_cx, 185.0, BOLD, true, white, true))
                 .child(match i {
-                    0 => svg_at(g, "menu/replay.svg", 536.0, 227.0, 624.0, 335.0)
+                    0 => svg_at(g, "menu/replay.svg", 536.0, 225.0, 624.0, 333.0)
                         .text_color(color)
                         .into_any_element(),
-                    1 => svg_at(g, "menu/record.svg", 777.0, 238.0, 874.0, 330.0)
+                    1 => svg_at(g, "menu/record.svg", 777.0, 236.0, 874.0, 328.0)
                         .text_color(color)
                         .into_any_element(),
-                    _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 238.0, 1105.0, 329.0)
+                    _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 236.0, 1105.0, 327.0)
                         .text_color(color)
                         .into_any_element(),
                 })
@@ -656,7 +653,12 @@ impl Overlay {
             }
             "cam_on" | "cam_off" => {
                 let on = id == "cam_on";
-                self.camera.set_capture_hidden(self.cfg.read().general.hide_ui_from_capture);
+                let (hide, cam_w) = {
+                    let c = self.cfg.read();
+                    (c.general.hide_ui_from_capture, c.general.camera_size_px.round() as u32)
+                };
+                self.camera.set_capture_hidden(hide);
+                self.camera.set_size(cam_w);
                 self.camera.set_on(on, self.notifier.clone());
                 self.sync_hud();
             }

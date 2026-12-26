@@ -139,6 +139,8 @@ impl Overlay {
         }
     }
 
+    /// Applies a config mutation atomically, saves `config.json`, updates hotkeys/HUD/capture
+    /// exclusion flags, and pushes the new snapshot to the background engine.
     pub fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Config)) {
         let (snapshot, hide_changed, hk_changed) = {
             let mut c = self.cfg.write();
@@ -179,6 +181,7 @@ impl Overlay {
         crate::trigger_region_screenshot(rgb);
     }
 
+    /// Opens a native Windows folder dialog on a background thread and applies the chosen path.
     pub fn pick_folder(
         &mut self,
         title: &'static str,
@@ -339,6 +342,7 @@ impl Overlay {
         }
     }
 
+    /// Reveals the borderless overlay across the focused monitor and activates overlay hotkeys.
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let take_focus = !crate::exclusive_fullscreen();
         self.focus_back = if take_focus { crate::foreground() } else { 0 };
@@ -366,6 +370,7 @@ impl Overlay {
         cx.notify();
     }
 
+    /// Cloaks and hides the overlay, restores previous foreground focus, and trims idle RAM.
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.open_tile = None;
         self.selected_section = None;
@@ -393,6 +398,7 @@ impl Overlay {
         }
     }
 
+    /// Closes the innermost open prompt, dropdown, submenu, or overlay page in order.
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             return;
