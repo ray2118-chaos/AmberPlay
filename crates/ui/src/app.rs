@@ -57,8 +57,9 @@ pub struct Overlay {
     pub active_slider: Option<&'static str>,
     pub slider_bounds: Rc<RefCell<HashMap<&'static str, (f32, f32)>>>,
     pub gallery_count: usize,
-    /// Start timestamps for one-shot icon rotation animations `[Replay, Record, Screenshot]`.
+    /// Start timestamps and rotation direction (`+1.0` on, `-1.0` off) for `[Replay, Record, Screenshot]`.
     pub tile_anim: [Option<std::time::Instant>; 3],
+    pub tile_dir: [f32; 3],
     pub anim_running: bool,
     pub scroll: ScrollHandle,
     focus: FocusHandle,
@@ -114,6 +115,7 @@ impl Overlay {
             slider_bounds: Rc::new(RefCell::new(HashMap::new())),
             gallery_count: 0,
             tile_anim: [None; 3],
+            tile_dir: [1.0; 3],
             anim_running: false,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -433,12 +435,14 @@ impl Overlay {
     }
 
     /// Starts a one-shot rotation animation on tile `0` (Replay 180°), `1` (Record 360°),
-    /// or `2` (Screenshot 90°). Stops automatically when finished or when the overlay closes.
-    pub fn trigger_tile_anim(&mut self, tile: usize, cx: &mut Context<Self>) {
+    /// or `2` (Screenshot 90°). `dir` is `1.0` (clockwise / on) or `-1.0` (counter-clockwise / off).
+    /// Stops automatically when finished or when the overlay closes.
+    pub fn trigger_tile_anim(&mut self, tile: usize, dir: f32, cx: &mut Context<Self>) {
         if !self.visible || tile >= 3 {
             return;
         }
         self.tile_anim[tile] = Some(std::time::Instant::now());
+        self.tile_dir[tile] = dir;
         if self.anim_running {
             cx.notify();
             return;
@@ -481,17 +485,19 @@ impl Overlay {
     }
 
     pub fn sync_status(&mut self, st: EngineStatus, window: &Window, cx: &mut Context<Self>) {
-        let replay_turned_on = !self.st.replay_running && st.replay_running;
-        let rec_turned_on = !self.st.recording && st.recording;
+        let replay_changed = self.st.replay_running != st.replay_running;
+        let rec_changed = self.st.recording != st.recording;
+        let replay_on = st.replay_running;
+        let rec_on = st.recording;
         self.st = st;
         if !self.visible {
             return;
         }
-        if replay_turned_on && self.tile_anim[0].is_none() {
-            self.trigger_tile_anim(0, cx);
+        if replay_changed && self.tile_anim[0].is_none() {
+            self.trigger_tile_anim(0, if replay_on { 1.0 } else { -1.0 }, cx);
         }
-        if rec_turned_on && self.tile_anim[1].is_none() {
-            self.trigger_tile_anim(1, cx);
+        if rec_changed && self.tile_anim[1].is_none() {
+            self.trigger_tile_anim(1, if rec_on { 1.0 } else { -1.0 }, cx);
         }
         self.try_reveal(window, cx);
         cx.notify();

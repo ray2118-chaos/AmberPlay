@@ -38,7 +38,7 @@ fn fmt_hms(d: std::time::Duration) -> String {
 }
 
 /// Smooth cubic ease-in-out rotation angle (in radians) for tile `0` (180°), `1` (360°), `2` (90°).
-fn tile_rotation(start: Option<std::time::Instant>, tile: usize) -> f32 {
+fn tile_rotation(start: Option<std::time::Instant>, dir: f32, tile: usize) -> f32 {
     let Some(t0) = start else {
         return 0.0;
     };
@@ -53,7 +53,7 @@ fn tile_rotation(start: Option<std::time::Instant>, tile: usize) -> f32 {
     } else {
         1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
     };
-    eased * target_rad
+    eased * target_rad * dir
 }
 
 fn fmt_replay_status(secs: u32) -> String {
@@ -245,14 +245,14 @@ impl Overlay {
                             let opening = this.open_tile != Some(i);
                             this.open_tile = if opening { Some(i) } else { None };
                             if i == 2 && opening {
-                                this.trigger_tile_anim(2, cx);
+                                this.trigger_tile_anim(2, 1.0, cx);
                             }
                             cx.notify();
                         })),
                 )
                 .child(text(g, title, tile_cx, 185.0, BOLD, true, white, true))
                 .child({
-                    let rot = tile_rotation(self.tile_anim[i], i);
+                    let rot = tile_rotation(self.tile_anim[i], self.tile_dir[i], i);
                     let icon = match i {
                         0 => svg_at(g, "menu/replay.svg", 536.0, 225.0, 624.0, 333.0),
                         1 => svg_at(g, "menu/record_spin.svg", 773.0, 230.0, 876.0, 333.0),
@@ -634,9 +634,10 @@ impl Overlay {
         match id {
             "replay_toggle" => {
                 if self.st.replay_running {
+                    self.trigger_tile_anim(0, -1.0, cx);
                     self.send(EngineCommand::StopReplay);
                 } else {
-                    self.trigger_tile_anim(0, cx);
+                    self.trigger_tile_anim(0, 1.0, cx);
                     self.send(EngineCommand::StartReplay);
                 }
             }
@@ -648,9 +649,10 @@ impl Overlay {
             }
             "rec_toggle" => {
                 if self.st.recording {
+                    self.trigger_tile_anim(1, -1.0, cx);
                     self.send(EngineCommand::StopRecording);
                 } else {
-                    self.trigger_tile_anim(1, cx);
+                    self.trigger_tile_anim(1, 1.0, cx);
                     self.send(EngineCommand::StartRecording { output: None });
                 }
             }

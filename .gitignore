@@ -1,8 +1,16 @@
 /target
+/dist
 *.mp4
 *.mkv
 *.png
 !assets/icons/*.png
+!crates/ui/assets/gsr/pause.png
+!crates/ui/assets/gsr/play.png
+!crates/ui/assets/gsr/save.png
+!crates/ui/assets/gsr/stop.png
+!crates/ui/assets/gsr/tray_idle.png
+!crates/ui/assets/gsr/tray_paused.png
+!crates/ui/assets/gsr/tray_recording.png
 *.jpg
 *.webp
 *.log
