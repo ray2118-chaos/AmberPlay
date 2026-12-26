@@ -18,6 +18,7 @@ const MENU: &[(&str, &[u8])] = &[
     ("menu/mic-off.svg", include_bytes!("../assets/menu/mic-off.svg")),
     ("menu/replay.svg", include_bytes!("../assets/menu/replay.svg")),
     ("menu/record.svg", include_bytes!("../assets/menu/record.svg")),
+    ("menu/record_spin.svg", include_bytes!("../assets/menu/record_spin.svg")),
     ("menu/screenshot.svg", include_bytes!("../assets/menu/screenshot.svg")),
     ("menu/screenshot_tile.svg", include_bytes!("../assets/menu/screenshot_tile.svg")),
     ("menu/window.svg", include_bytes!("../assets/menu/window.svg")),

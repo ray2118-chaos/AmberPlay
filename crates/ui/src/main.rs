@@ -58,6 +58,8 @@ pub enum UiMsg {
     ScreenshotRegion,
     CaptureRegion(ScreenshotMode),
     ToggleMic,
+    PttDown,
+    PttUp,
 }
 
 static UI_TX: std::sync::OnceLock<futures::channel::mpsc::UnboundedSender<UiMsg>> = std::sync::OnceLock::new();
@@ -431,6 +433,8 @@ fn main() {
             hotkeys::HotkeyAction::Screenshot => UiMsg::Screenshot,
             hotkeys::HotkeyAction::ScreenshotRegion => UiMsg::ScreenshotRegion,
             hotkeys::HotkeyAction::ToggleMic => UiMsg::ToggleMic,
+            hotkeys::HotkeyAction::PttDown => UiMsg::PttDown,
+            hotkeys::HotkeyAction::PttUp => UiMsg::PttUp,
         };
         let _ = hk_tx.unbounded_send(msg);
     }));
@@ -561,6 +565,16 @@ fn main() {
                                     if muted { notifications::Notice::MicMuted } else { notifications::Notice::MicUnmuted },
                                     0,
                                 );
+                            }
+                        }
+                        UiMsg::PttDown => {
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::SetPttActive(true));
+                            }
+                        }
+                        UiMsg::PttUp => {
+                            if let Some(ref e) = *engine.borrow() {
+                                e.send(EngineCommand::SetPttActive(false));
                             }
                         }
                     });

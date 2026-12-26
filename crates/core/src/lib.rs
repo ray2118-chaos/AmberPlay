@@ -42,6 +42,8 @@ pub enum EngineCommand {
     TakeScreenshot { mode: ScreenshotMode, output: Option<PathBuf> },
     /// Live mute/unmute microphone tracks without restarting capture.
     SetMicMuted(bool),
+    /// True while the global Push-to-Talk shortcut is held down (unmutes `is_ptt_controlled` tracks).
+    SetPttActive(bool),
     /// Live per-track volume multiplier (0.0 ..= 4.0).
     SetTrackVolume { track_index: usize, volume: f32 },
     /// Push updated config into the running engine (hot-updates auto-switch rules, PTT, etc.).

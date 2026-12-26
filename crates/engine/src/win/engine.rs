@@ -304,6 +304,7 @@ fn start_pipeline(
     cfg: &Config,
     gpu: &Gpu,
     initial_method: ActiveCaptureMethod,
+    ptt_active: bool,
     int_tx: &Sender<InternalMsg>,
     stats: &Arc<[AtomicU64; 3]>,
 ) -> Result<LivePipeline, String> {
@@ -520,7 +521,9 @@ fn start_pipeline(
     let mut audio_ctls = Vec::new();
     let mut audio_specs = Vec::new();
     for (cfg_idx, mut tcfg) in cfg.audio.tracks.iter().take(6).cloned().enumerate() {
-        if cfg.audio.mic_muted && tcfg.source == amberplay_core::config::AudioSourceKind::DefaultInput {
+        if (cfg.audio.mic_muted && tcfg.source == amberplay_core::config::AudioSourceKind::DefaultInput)
+            || (tcfg.is_ptt_controlled && !ptt_active)
+        {
             tcfg.muted = true;
         }
         let (atx, arx) = mpsc::channel::<AacFrame>();
@@ -603,6 +606,7 @@ fn run_engine(
     };
     let mut sm = SwitchStateMachine::new(initial_method);
     let mut last_fg_poll = Instant::now();
+    let mut ptt_active = false;
     let mut pipeline: Option<LivePipeline> = None;
     let mut ring: Option<Ring> = None;
     let mut recording: Option<ActiveRecording> = None;
@@ -628,6 +632,7 @@ fn run_engine(
     let ensure_pipeline = |cfg: &Config,
                            gpu: &mut Option<Gpu>,
                            sm: &mut SwitchStateMachine,
+                           ptt_active: bool,
                            pipeline: &mut Option<LivePipeline>,
                            video_state: &mut Option<VideoState>,
                            int_tx: &Sender<InternalMsg>,
@@ -644,7 +649,7 @@ fn run_engine(
             *gpu = Some(g);
         }
         let g = gpu.as_ref().unwrap();
-        let p = start_pipeline(cfg, g, sm.current(), int_tx, stats)?;
+        let p = start_pipeline(cfg, g, sm.current(), ptt_active, int_tx, stats)?;
         let active = p.capture.lock().active_method().unwrap_or(sm.current());
         sm.force_switch(active);
         *video_state = Some(VideoState {
@@ -682,7 +687,22 @@ fn run_engine(
                         for (cfg_idx, c) in &p.audio_ctls {
                             if let Some(t) = cfg.audio.tracks.get(*cfg_idx) {
                                 if t.source == amberplay_core::config::AudioSourceKind::DefaultInput {
-                                    c.set_muted(muted);
+                                    let effective = muted || t.muted || (t.is_ptt_controlled && !ptt_active);
+                                    c.set_muted(effective);
+                                }
+                            }
+                        }
+                    }
+                }
+                EngineCommand::SetPttActive(active) => {
+                    ptt_active = active;
+                    if let Some(p) = &pipeline {
+                        for (cfg_idx, c) in &p.audio_ctls {
+                            if let Some(t) = cfg.audio.tracks.get(*cfg_idx) {
+                                if t.is_ptt_controlled {
+                                    let mic_off = cfg.audio.mic_muted
+                                        && t.source == amberplay_core::config::AudioSourceKind::DefaultInput;
+                                    c.set_muted(t.muted || mic_off || !ptt_active);
                                 }
                             }
                         }
@@ -710,6 +730,7 @@ fn run_engine(
                             &cfg,
                             &mut gpu,
                             &mut sm,
+                            ptt_active,
                             &mut pipeline,
                             &mut video_state,
                             &int_tx,
@@ -799,6 +820,7 @@ fn run_engine(
                         &cfg,
                         &mut gpu,
                         &mut sm,
+                        ptt_active,
                         &mut pipeline,
                         &mut video_state,
                         &int_tx,

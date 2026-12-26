@@ -57,6 +57,9 @@ pub struct Overlay {
     pub active_slider: Option<&'static str>,
     pub slider_bounds: Rc<RefCell<HashMap<&'static str, (f32, f32)>>>,
     pub gallery_count: usize,
+    /// Start timestamps for one-shot icon rotation animations `[Replay, Record, Screenshot]`.
+    pub tile_anim: [Option<std::time::Instant>; 3],
+    pub anim_running: bool,
     pub scroll: ScrollHandle,
     focus: FocusHandle,
     hwnd: isize,
@@ -110,6 +113,8 @@ impl Overlay {
             active_slider: None,
             slider_bounds: Rc::new(RefCell::new(HashMap::new())),
             gallery_count: 0,
+            tile_anim: [None; 3],
+            anim_running: false,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             hwnd,
@@ -381,6 +386,9 @@ impl Overlay {
         self.editing_hotkey = None;
         self.shortcut_error = None;
         self.reveal = None;
+        // Stop any running tile icon animations immediately when the overlay closes.
+        self.tile_anim = [None; 3];
+        self.anim_running = false;
         crate::set_cloak(self.hwnd, true);
         crate::show_window(self.hwnd, false);
         crate::give_focus_back(std::mem::take(&mut self.focus_back));
@@ -424,10 +432,66 @@ impl Overlay {
         }
     }
 
+    /// Starts a one-shot rotation animation on tile `0` (Replay 180°), `1` (Record 360°),
+    /// or `2` (Screenshot 90°). Stops automatically when finished or when the overlay closes.
+    pub fn trigger_tile_anim(&mut self, tile: usize, cx: &mut Context<Self>) {
+        if !self.visible || tile >= 3 {
+            return;
+        }
+        self.tile_anim[tile] = Some(std::time::Instant::now());
+        if self.anim_running {
+            cx.notify();
+            return;
+        }
+        self.anim_running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if !this.visible {
+                            this.tile_anim = [None; 3];
+                            this.anim_running = false;
+                            return false;
+                        }
+                        let durations = [0.55f32, 0.70f32, 0.45f32];
+                        let mut any_active = false;
+                        for (slot, dur) in this.tile_anim.iter_mut().zip(durations) {
+                            if let Some(t0) = *slot {
+                                if t0.elapsed().as_secs_f32() >= dur {
+                                    *slot = None;
+                                } else {
+                                    any_active = true;
+                                }
+                            }
+                        }
+                        cx.notify();
+                        if !any_active {
+                            this.anim_running = false;
+                        }
+                        any_active
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn sync_status(&mut self, st: EngineStatus, window: &Window, cx: &mut Context<Self>) {
+        let replay_turned_on = !self.st.replay_running && st.replay_running;
+        let rec_turned_on = !self.st.recording && st.recording;
         self.st = st;
         if !self.visible {
             return;
+        }
+        if replay_turned_on && self.tile_anim[0].is_none() {
+            self.trigger_tile_anim(0, cx);
+        }
+        if rec_turned_on && self.tile_anim[1].is_none() {
+            self.trigger_tile_anim(1, cx);
         }
         self.try_reveal(window, cx);
         cx.notify();

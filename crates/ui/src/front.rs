@@ -37,6 +37,25 @@ fn fmt_hms(d: std::time::Duration) -> String {
     format!("{:02}:{:02}:{:02}", total / 3600, (total % 3600) / 60, total % 60)
 }
 
+/// Smooth cubic ease-in-out rotation angle (in radians) for tile `0` (180°), `1` (360°), `2` (90°).
+fn tile_rotation(start: Option<std::time::Instant>, tile: usize) -> f32 {
+    let Some(t0) = start else {
+        return 0.0;
+    };
+    let (dur, target_rad) = match tile {
+        0 => (0.55f32, std::f32::consts::PI),           // Replay: arrows swap top <-> bottom (180°)
+        1 => (0.70f32, std::f32::consts::TAU),          // Record: full 360° ring spin
+        _ => (0.45f32, std::f32::consts::FRAC_PI_2),    // Screenshot: 4 arcs advance 90°
+    };
+    let t = (t0.elapsed().as_secs_f32() / dur).clamp(0.0, 1.0);
+    let eased = if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    };
+    eased * target_rad
+}
+
 fn fmt_replay_status(secs: u32) -> String {
     if secs % 60 == 0 {
         format!("On • {} min", secs / 60)
@@ -223,21 +242,25 @@ impl Overlay {
                 .child(
                     self.cell(g, ui, ["t-replay", "t-record", "t-shot"][i], x0, 160.0, 240.0, 240.0, open)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_tile = if this.open_tile == Some(i) { None } else { Some(i) };
+                            let opening = this.open_tile != Some(i);
+                            this.open_tile = if opening { Some(i) } else { None };
+                            if i == 2 && opening {
+                                this.trigger_tile_anim(2, cx);
+                            }
                             cx.notify();
                         })),
                 )
                 .child(text(g, title, tile_cx, 185.0, BOLD, true, white, true))
-                .child(match i {
-                    0 => svg_at(g, "menu/replay.svg", 536.0, 225.0, 624.0, 333.0)
-                        .text_color(color)
-                        .into_any_element(),
-                    1 => svg_at(g, "menu/record.svg", 777.0, 236.0, 874.0, 328.0)
-                        .text_color(color)
-                        .into_any_element(),
-                    _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 236.0, 1105.0, 327.0)
-                        .text_color(color)
-                        .into_any_element(),
+                .child({
+                    let rot = tile_rotation(self.tile_anim[i], i);
+                    let icon = match i {
+                        0 => svg_at(g, "menu/replay.svg", 536.0, 225.0, 624.0, 333.0),
+                        1 => svg_at(g, "menu/record_spin.svg", 773.0, 230.0, 876.0, 333.0),
+                        _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 236.0, 1105.0, 327.0),
+                    };
+                    icon.text_color(color)
+                        .with_transformation(Transformation::rotate(radians(rot)))
+                        .into_any_element()
                 })
                 .child(text(
                     g,
@@ -613,6 +636,7 @@ impl Overlay {
                 if self.st.replay_running {
                     self.send(EngineCommand::StopReplay);
                 } else {
+                    self.trigger_tile_anim(0, cx);
                     self.send(EngineCommand::StartReplay);
                 }
             }
@@ -626,6 +650,7 @@ impl Overlay {
                 if self.st.recording {
                     self.send(EngineCommand::StopRecording);
                 } else {
+                    self.trigger_tile_anim(1, cx);
                     self.send(EngineCommand::StartRecording { output: None });
                 }
             }
