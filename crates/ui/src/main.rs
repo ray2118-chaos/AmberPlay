@@ -1,5 +1,7 @@
-//! AmberPlay: native GPU screen recorder and instant replay for Windows.
-//! Frontend overlay matched to `runitback` / `gpu-screen-recorder-ui` (GPL-3.0-only).
+//! AmberPlay: native GPU screen recorder, instant replay, and screenshot overlay for Windows.
+//!
+//! Coordinates the background capture engine, global hotkey thread, tray icon, click-through
+//! HUD window, sliding notification window, and lazily created GPUI overlay window.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

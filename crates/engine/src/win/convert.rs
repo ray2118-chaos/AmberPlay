@@ -1,7 +1,7 @@
-//! BGRA to NV12 compute shader supporting BT.709 / BT.601 and Limited / Full range,
-//! with bilinear scaling inside GPU memory (zero CPU readback).
+//! GPU compute shader converting captured BGRA frames directly into NV12 surfaces.
 //!
-//! Derived from r3clusionn/rbuf (MIT license).
+//! Handles BT.709 / BT.601 color matrices, Limited (16–235) / Full (0–255) range, and
+//! optional bilinear scaling entirely in VRAM without CPU readback.
 
 use amberplay_core::config::{ColorMatrix, ColorRange};
 use windows::core::{s, Interface, Result};

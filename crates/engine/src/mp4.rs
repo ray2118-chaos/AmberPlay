@@ -1,8 +1,9 @@
-//! MP4 (ISO BMFF) writer for H.264, HEVC, and AV1 video plus AAC audio tracks.
+//! MP4 (ISO BMFF) muxer for H.264, HEVC, and AV1 video streams plus AAC audio tracks.
 //!
-//! Derived from r3clusionn/rbuf (MIT license), extended with:
-//! - Configurable `colr` nclx matrix & range (BT.709/BT.601, limited/full).
-//! - Crash-safe `FragmentedMp4Writer` (fMP4) flushing `moof`+`mdat` fragments every GOP / ~1 s.
+//! Supports two output modes:
+//! - `Mp4Writer`: standard non-fragmented MP4 (used for Instant Replay saves).
+//! - `FragmentedMp4Writer`: crash-safe fMP4 flushing `moof`+`mdat` fragments on every keyframe (~1 s),
+//!   plus configurable `colr` nclx matrix & range metadata (BT.709/BT.601, limited/full).
 
 use std::io::{self, Seek, SeekFrom, Write};
 

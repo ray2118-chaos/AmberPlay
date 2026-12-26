@@ -1,6 +1,8 @@
-//! Top-right sliding notification overlay ported from `runitback/crates/overlay` (GPL-3.0-only),
-//! refined with a sleeker thinner card (`300x68 DIP`, `4 px` accent strip) and butter-smooth
-//! 120 Hz animation using a persistent reusable DIB buffer (zero per-frame allocs, 0% CPU when idle).
+//! Top-right sliding notification window (`300x64 DIP`, `4 px` accent strip).
+//!
+//! Runs on a dedicated thread using a persistent reusable DIB surface animated smoothly at ~125 Hz
+//! while visible, blocking on `GetMessageW` at 0% CPU when idle. Click-through, topmost, never
+//! activates, and respects `WDA_EXCLUDEFROMCAPTURE`.
 
 use std::collections::VecDeque;
 use std::f32::consts::PI;

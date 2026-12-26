@@ -1,4 +1,5 @@
-//! Shared GeForce Experience–style Settings widgets (toggles, sliders, combos, path boxes).
+//! Reusable Settings UI widgets: pill toggles, segmented buttons, draggable sliders, dropdowns,
+//! and folder/path rows shared across all Settings submenus.
 
 use std::path::Path;
 use std::rc::Rc;

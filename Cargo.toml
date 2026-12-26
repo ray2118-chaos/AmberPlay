@@ -1,6 +1,8 @@
-# AmberPlay-RS workspace (GPL-3.0-only)
-# Phase 1: core + engine (native WGC/DXGI auto-switch, NVENC/MF, WASAPI, MP4/fMP4) + cli smoke tool
-# Phase 2: crates/ui (GPUI overlay matched to runitback / gpu-screen-recorder-ui).
+# AmberPlay workspace
+# - crates/core:   shared config, hotkey parsing, output paths, and engine IPC types
+# - crates/engine: native Windows capture (DXGI/WGC auto-switch), GPU conversion, NVENC/MF, WASAPI, MP4/fMP4
+# - crates/cli:    lightweight command-line smoke test and encoder inspection tool
+# - crates/ui:     GPUI overlay, modular settings UI, click-through HUD, and notification window
 
 [workspace]
 resolver = "2"

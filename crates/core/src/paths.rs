@@ -22,10 +22,7 @@ pub fn replays_dir() -> PathBuf {
 }
 
 pub fn screenshots_dir() -> PathBuf {
-    dirs::picture_dir()
-        .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(APP_NAME)
+    videos_root().join("Screenshots")
 }
 
 pub fn data_dir() -> PathBuf {

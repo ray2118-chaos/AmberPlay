@@ -1,7 +1,6 @@
 //! Hardware video encoding through Windows Media Foundation (NVENC / AMF / Quick Sync).
-//! Used as the universal path for AMD/Intel GPUs and as automatic fallback if direct NVENC fails.
 //!
-//! Derived from r3clusionn/rbuf (MIT license).
+//! Used for AMD/Intel GPUs and as an automatic fallback when the direct NVENC SDK path is unavailable.
 
 use std::mem::ManuallyDrop;
 use std::sync::mpsc::{Receiver, Sender};

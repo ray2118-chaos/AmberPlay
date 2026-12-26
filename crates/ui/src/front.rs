@@ -1,15 +1,11 @@
-//! The main overlay menu, matched 1:1 to `runitback` / `gpu-screen-recorder-ui`
-//! (1920x1080 reference coordinates, scaled by height / 1080, centred on x = 960).
+//! Main full-screen overlay menu using 1920x1080 reference coordinates scaled dynamically
+//! by `height / 1080` and centered horizontally so layout stays proportional on 720p, 1080p,
+//! 1440p, 4K, and ultrawide displays.
 //!
-//! Includes ONLY AmberPlay's requested controls (no Broadcast LIVE / stream, no Performance):
-//! - Centre 3-tile panel (460..1180, y 160..400): Instant Replay, Record, Screenshot
-//! - Right panel (1220..1460, y 240..400): Gallery, Mic, Camera, Settings
-//!
-//! - **Panels:** black at 87 % (`alpha = 222`).
-//! - **Hover:** solid black with a 3 px AmberPlay red (`#E53935`) outline.
-//! - **Open tile:** solid black with a 3 px red bar on top, dropdown below as 44 px rows.
-//! - **Text:** Segoe UI Bold 17.9 px titles/labels, regular 15.6 px statuses (grey 145),
-//!   11.4 px hotkeys (grey 128).
+//! Layout:
+//! - Centre 3-tile panel (460..1180, y 160..400): Instant Replay, Record, Screenshot.
+//! - Right panel (1220..1460, y 160..400): Gallery (160..320) + Mic / Camera / Settings (320..400).
+//! - Open tiles display a 3 px accent bar on top with 44 px action rows directly below (y = 400).
 
 use std::path::Path;
 
@@ -127,9 +123,19 @@ fn grey(v: u8) -> Rgba {
 
 struct Item {
     id: &'static str,
-    label: &'static str,
+    label: String,
     glyph: Option<Icon>,
     hotkey: String,
+}
+
+fn fmt_replay_len(secs: u32) -> String {
+    if secs % 60 == 0 {
+        format!("{}m", secs / 60)
+    } else if secs >= 60 {
+        format!("{}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
 }
 
 impl Overlay {
@@ -283,73 +289,115 @@ impl Overlay {
 
         // Open dropdown menu directly beneath the tile or mic button.
         if let Some(open) = self.open_tile {
+            let replay_secs = self.cfg.read().video.replay_seconds;
             let (x0, items): (f32, Vec<Item>) = match open {
-                0 if replay_on => (
+                0 if replay_on => {
+                    let mut rows = vec![Item {
+                        id: "replay_toggle",
+                        label: "Turn off".into(),
+                        glyph: Some(Icon::stop),
+                        hotkey: hk(sc.toggle_replay),
+                    }];
+                    // Offer "Save 1m" separately only when the configured replay length is longer than 1 min.
+                    if replay_secs > 60 {
+                        rows.push(Item {
+                            id: "replay_save_1m",
+                            label: "Save 1m".into(),
+                            glyph: Some(Icon::save),
+                            hotkey: hk(sc.save_replay_1min),
+                        });
+                    }
+                    rows.push(Item {
+                        id: "replay_save",
+                        label: format!("Save {}", fmt_replay_len(replay_secs)),
+                        glyph: Some(Icon::save),
+                        hotkey: hk(sc.save_replay),
+                    });
+                    rows.push(Item {
+                        id: "replay_settings",
+                        label: "Settings".into(),
+                        glyph: None,
+                        hotkey: String::new(),
+                    });
+                    (460.0, rows)
+                }
+                0 => (
                     460.0,
                     vec![
                         Item {
                             id: "replay_toggle",
-                            label: "Turn off",
-                            glyph: Some(Icon::stop),
+                            label: "Turn on".into(),
+                            glyph: Some(Icon::play),
                             hotkey: hk(sc.toggle_replay),
                         },
                         Item {
-                            id: "replay_save",
-                            label: "Save",
-                            glyph: Some(Icon::save),
-                            hotkey: hk(sc.save_replay),
+                            id: "replay_settings",
+                            label: "Settings".into(),
+                            glyph: None,
+                            hotkey: String::new(),
                         },
                     ],
-                ),
-                0 => (
-                    460.0,
-                    vec![Item {
-                        id: "replay_toggle",
-                        label: "Turn on",
-                        glyph: Some(Icon::play),
-                        hotkey: hk(sc.toggle_replay),
-                    }],
                 ),
                 1 if recording => (
                     700.0,
                     vec![
                         Item {
                             id: "rec_toggle",
-                            label: "Stop and save",
+                            label: "Stop and save".into(),
                             glyph: Some(Icon::stop),
                             hotkey: hk(sc.toggle_recording),
                         },
                         Item {
                             id: "rec_pause",
-                            label: if paused { "Resume" } else { "Pause" },
+                            label: if paused { "Resume".into() } else { "Pause".into() },
                             glyph: Some(if paused { Icon::play } else { Icon::pause }),
                             hotkey: hk(sc.pause_recording),
+                        },
+                        Item {
+                            id: "rec_settings",
+                            label: "Settings".into(),
+                            glyph: None,
+                            hotkey: String::new(),
                         },
                     ],
                 ),
                 1 => (
                     700.0,
-                    vec![Item {
-                        id: "rec_toggle",
-                        label: "Start",
-                        glyph: Some(Icon::play),
-                        hotkey: hk(sc.toggle_recording),
-                    }],
+                    vec![
+                        Item {
+                            id: "rec_toggle",
+                            label: "Start".into(),
+                            glyph: Some(Icon::play),
+                            hotkey: hk(sc.toggle_recording),
+                        },
+                        Item {
+                            id: "rec_settings",
+                            label: "Settings".into(),
+                            glyph: None,
+                            hotkey: String::new(),
+                        },
+                    ],
                 ),
                 2 => (
                     940.0,
                     vec![
                         Item {
                             id: "shot_monitor",
-                            label: "Full Screen",
+                            label: "Full Screen".into(),
                             glyph: None,
                             hotkey: hk(sc.screenshot_monitor),
                         },
                         Item {
                             id: "shot_window",
-                            label: "Focused Window",
+                            label: "Focused Window".into(),
                             glyph: None,
                             hotkey: hk(sc.screenshot_window),
+                        },
+                        Item {
+                            id: "shot_settings",
+                            label: "Settings".into(),
+                            glyph: None,
+                            hotkey: String::new(),
                         },
                     ],
                 ),
@@ -358,13 +406,13 @@ impl Overlay {
                     vec![
                         Item {
                             id: "mic_on",
-                            label: "Always on",
+                            label: "Always on".into(),
                             glyph: mic_on.then_some(Icon::play),
                             hotkey: String::new(),
                         },
                         Item {
                             id: "mic_off",
-                            label: "Off",
+                            label: "Off".into(),
                             glyph: (!mic_on).then_some(Icon::play),
                             hotkey: String::new(),
                         },
@@ -514,7 +562,12 @@ impl Overlay {
                     self.send(EngineCommand::StartReplay);
                 }
             }
+            "replay_save_1m" => self.send(EngineCommand::SaveReplay { seconds: Some(60) }),
             "replay_save" => self.send(EngineCommand::SaveReplay { seconds: None }),
+            "replay_settings" => {
+                self.open_settings_at(crate::settings::SettingsSection::VideoCapture, cx);
+                return;
+            }
             "rec_toggle" => {
                 if self.st.recording {
                     self.send(EngineCommand::StopRecording);
@@ -523,6 +576,10 @@ impl Overlay {
                 }
             }
             "rec_pause" => self.send(EngineCommand::TogglePause),
+            "rec_settings" => {
+                self.open_settings_at(crate::settings::SettingsSection::Recordings, cx);
+                return;
+            }
             "shot_monitor" => {
                 self.hide(cx);
                 self.send(EngineCommand::TakeScreenshot {
@@ -537,6 +594,10 @@ impl Overlay {
                     mode: ScreenshotMode::FocusedWindow,
                     output: None,
                 });
+                return;
+            }
+            "shot_settings" => {
+                self.open_settings_at(crate::settings::SettingsSection::Screenshots, cx);
                 return;
             }
             "mic_on" | "mic_off" => {

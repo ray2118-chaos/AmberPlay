@@ -1,5 +1,4 @@
-//! runitback / gpu-screen-recorder-ui theme (GPL-3.0-only):
-//! sizes are fractions of overlay height in physical pixels, icons are PNGs tinted on demand.
+//! Shared overlay color helpers, DPI scaling, font constants, and cached tinted PNG glyphs.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

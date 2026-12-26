@@ -1,7 +1,7 @@
-//! Event-driven WASAPI audio capture with live mute/PTT, gain, running-app scanning,
-//! dynamic process re-attach, and native Windows Media Foundation AAC encoding.
+//! WASAPI audio capture supporting desktop loopback, microphone input, and per-app process loopback.
 //!
-//! Derived from r3clusionn/rbuf (MIT license).
+//! Includes live mute/gain scaling, automatic fallback to polled loopback when a driver rejects
+//! `EVENTCALLBACK`, dynamic process re-attach, and Media Foundation AAC-LC encoding (48 kHz stereo).
 
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

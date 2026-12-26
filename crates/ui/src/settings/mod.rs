@@ -1,5 +1,8 @@
-//! Modular GeForce Experience–style Settings UI (1920x1080 reference coordinates,
-//! AmberPlay red `#E53935` accent).
+//! Modular Settings UI shell using 1920x1080 reference coordinates scaled via `Geo`.
+//!
+//! Each category lives in its own submodule under `settings/`. The left floating card mirrors
+//! the active submenu's icon and title, while the right button shows `Done` on Home or `Back`
+//! inside any submenu.
 
 mod audio;
 mod general;

@@ -1,8 +1,7 @@
-//! Direct NVENC integration via NVIDIA's Video Codec SDK (`nvEncodeAPI64.dll`),
-//! driven straight from D3D11 NV12 textures produced by our compute shader.
+//! Direct NVENC integration via NVIDIA's Video Codec SDK (`nvEncodeAPI64.dll`).
 //!
-//! Derived from r3clusionn/rbuf (MIT license), extended with presets P1-P7,
-//! configurable color matrix (BT.709/BT.601), and limited/full color range.
+//! Encodes directly from D3D11 NV12 textures produced by the compute shader, supporting
+//! H.264/HEVC/AV1, presets P1–P7, VBR/CBR/CQP rate control, BT.709/BT.601, and limited/full range.
 
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};

@@ -1,9 +1,7 @@
-//! Direct3D 11 device management with muxless dual-GPU adapter selection.
+//! Direct3D 11 device creation and adapter selection for dual-GPU laptops.
 //!
-//! Derived from r3clusionn/rbuf (MIT license), extended with:
-//! - Smart adapter selection (`Auto` prefers dGPU: NVIDIA > AMD >= 2 GB > Intel >= 2 GB > iGPU).
-//! - Display-owning adapter lookup for DXGI Desktop Duplication on muxless laptops.
-//! - Vendor detection helper for UI encoder badges.
+//! `GpuPreference::Auto` prefers discrete GPUs (NVIDIA > AMD >= 2 GB > Intel >= 2 GB > iGPU)
+//! while `find_output_for_monitor` locates the display-owning adapter for DXGI Desktop Duplication.
 
 use amberplay_core::config::GpuPreference;
 use windows::core::{Interface, Result};

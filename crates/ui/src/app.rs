@@ -1,4 +1,7 @@
-//! AmberPlay overlay window shell (adapted from `runitback/crates/ui/src/app.rs`, GPL-3.0-only).
+//! Main full-screen overlay state, page navigation, hotkey capture, and show/hide lifecycle.
+//!
+//! When hidden, `render()` returns an empty element and the window is cloaked & hidden so idle
+//! rendering costs 0% GPU. Cold pages are trimmed after hiding when no capture or replay is active.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -201,6 +204,14 @@ impl Overlay {
         self.startup_enabled = crate::startup::enabled();
         self.scroll = ScrollHandle::new();
         cx.notify();
+    }
+
+    /// Opens Settings directly into a specific submenu (used by tile dropdown "Settings" entries).
+    pub fn open_settings_at(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.page = Page::Settings;
+        self.open_tile = None;
+        self.active_slider = None;
+        self.open_settings_section(section, cx);
     }
 
     pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -534,6 +545,12 @@ fn count_media_items() -> usize {
         }
         total
     }
-    count_dir(&amberplay_core::paths::videos_root(), 2)
-        + count_dir(&amberplay_core::paths::screenshots_dir(), 2)
+    // Avoid double-counting Screenshots when it sits inside Videos\AmberPlay (the default layout).
+    let root = amberplay_core::paths::videos_root();
+    let shots = amberplay_core::paths::screenshots_dir();
+    let mut total = count_dir(&root, 2);
+    if !shots.starts_with(&root) {
+        total += count_dir(&shots, 2);
+    }
+    total
 }

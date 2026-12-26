@@ -145,7 +145,7 @@ impl Overlay {
                     .pt(g.l(14.0))
                     .text_size(g.font(12.5))
                     .text_color(widgets::muted())
-                    .child(format!("{} v{} · {} · GPL-3.0-only", amberplay_core::APP_NAME, amberplay_core::APP_VERSION, amberplay_core::APP_PUBLISHER)),
+                    .child(format!("{} v{} · {}", amberplay_core::APP_NAME, amberplay_core::APP_VERSION, amberplay_core::APP_PUBLISHER)),
             )
     }
 }
