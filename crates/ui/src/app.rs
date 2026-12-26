@@ -46,6 +46,7 @@ pub struct Overlay {
     pub audio_apps: Vec<String>,
     pub startup_enabled: bool,
     pub video_quality_custom: bool,
+    pub theme_custom: bool,
     pub active_slider: Option<&'static str>,
     pub slider_bounds: Rc<RefCell<HashMap<&'static str, (f32, f32)>>>,
     pub gallery_count: usize,
@@ -94,6 +95,7 @@ impl Overlay {
             audio_apps: Vec::new(),
             startup_enabled: crate::startup::enabled(),
             video_quality_custom: false,
+            theme_custom: false,
             active_slider: None,
             slider_bounds: Rc::new(RefCell::new(HashMap::new())),
             gallery_count: 0,
@@ -113,9 +115,10 @@ impl Overlay {
     }
 
     pub fn ui(&self, window: &Window) -> Ui {
+        let accent = theme::accent_from_hex(&self.cfg.read().general.accent_color);
         Ui {
             s: Scale::new(window),
-            c: theme::colors(theme::amberplay_red()),
+            c: theme::colors(accent),
         }
     }
 
@@ -140,7 +143,8 @@ impl Overlay {
             )
         };
         if hide_changed {
-            crate::set_capture_hidden(self.hwnd, snapshot.general.hide_ui_from_capture);
+            let rect = self.visible.then(crate::focused_monitor_rect);
+            crate::set_capture_hidden_and_realign(self.hwnd, snapshot.general.hide_ui_from_capture, rect);
         }
         if hk_changed && self.editing_hotkey.is_none() {
             self.hotkeys.apply(&snapshot.shortcuts, self.visible);

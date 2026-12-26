@@ -47,6 +47,7 @@ pub struct HudState {
     pub replay_running: bool,
     pub mic_muted: bool,
     pub hide_from_capture: bool,
+    pub accent_rgb: [u8; 3],
 }
 
 impl HudState {
@@ -67,6 +68,7 @@ impl HudState {
             replay_running: st.replay_running,
             mic_muted: cfg.audio.mic_muted || st.mic_muted,
             hide_from_capture: g.hide_ui_from_capture,
+            accent_rgb: crate::theme::parse_hex_rgb(&g.accent_color),
         }
     }
 }
@@ -321,7 +323,7 @@ fn render_hud_bitmap(
     let radius = (badge_sz as f32 * 0.20).round().max(3.0);
 
     let white = [255, 255, 255];
-    let red = [229, 57, 53];
+    let accent = s.accent_rgb;
     let amber = [255, 193, 7];
     let grey = [138, 144, 152];
 
@@ -330,14 +332,14 @@ fn render_hud_bitmap(
         let color = if s.recording && s.recording_paused {
             amber
         } else if s.recording {
-            red
+            accent
         } else {
             white
         };
         badges.push(tint_icon(record_src, icon_sz, color));
     }
     if s.show_replay {
-        let color = if s.replay_running { red } else { white };
+        let color = if s.replay_running { accent } else { white };
         badges.push(tint_icon(replay_src, icon_sz, color));
     }
     if s.show_mic {

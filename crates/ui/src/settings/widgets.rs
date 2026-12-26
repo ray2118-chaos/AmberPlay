@@ -18,7 +18,6 @@ pub fn row_border() -> Rgba { rgba8(76, 82, 88, 255) }
 pub fn row_hover_bg() -> Rgba { rgba8(28, 32, 36, 255) }
 pub fn back_bg() -> Rgba { rgba8(58, 63, 69, 255) }
 pub fn back_hover() -> Rgba { rgba8(72, 78, 86, 255) }
-pub fn done_hover() -> Rgba { rgba8(242, 72, 68, 255) }
 pub fn muted() -> Rgba { rgba8(160, 166, 174, 255) }
 
 pub fn open_dir(path: &Path) {
@@ -40,7 +39,7 @@ impl Overlay {
         on_click: impl Fn(&mut Overlay, &mut Context<Overlay>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let track_col = if on { rgba8(229, 57, 53, 120) } else { rgba8(70, 76, 84, 255) };
+        let track_col = if on { theme::with_alpha(ui.c.tint, 120) } else { rgba8(70, 76, 84, 255) };
         let knob_col = if on { ui.c.tint } else { rgba8(170, 176, 184, 255) };
         div()
             .id(id)
@@ -374,7 +373,7 @@ impl Overlay {
                         .cursor_pointer()
                         .text_size(g.font(13.5))
                         .when(is_sel, |d| {
-                            d.bg(rgba8(229, 57, 53, 55))
+                            d.bg(theme::with_alpha(accent, 55))
                                 .text_color(theme::white())
                                 .font_weight(FontWeight::BOLD)
                         })

@@ -433,6 +433,8 @@ pub struct GeneralConfig {
     pub hud_show_replay: bool,
     pub hud_show_mic: bool,
     pub hud_show_camera: bool,
+    /// Accent color as `#RRGGBB` (e.g. `#E53935`, `#76B900`, `#2196F3`).
+    pub accent_color: String,
 }
 
 impl Default for GeneralConfig {
@@ -450,6 +452,7 @@ impl Default for GeneralConfig {
             hud_show_replay: true,
             hud_show_mic: true,
             hud_show_camera: true,
+            accent_color: "#E53935".into(),
         }
     }
 }

@@ -157,9 +157,22 @@ pub fn activate(hwnd: isize) {
 }
 
 pub fn set_capture_hidden(hwnd: isize, hidden: bool) {
+    set_capture_hidden_and_realign(hwnd, hidden, None);
+}
+
+/// Applies `WDA_EXCLUDEFROMCAPTURE` and, when visible, re-snaps the window frame to the full
+/// monitor rect so Windows 10 DWM frame changes don't shift the overlay left leaving a right gap.
+pub fn set_capture_hidden_and_realign(hwnd: isize, hidden: bool, rect: Option<(i32, i32, i32, i32)>) {
     let affinity = if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     if hwnd != 0 {
         let _ = unsafe { SetWindowDisplayAffinity(HWND(hwnd as _), affinity) };
+        if let Some((x, y, w, h)) = rect {
+            std::thread::spawn(move || {
+                // Allow DWM a tick to update non-client metrics after changing display affinity.
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                cover_monitor(hwnd, x, y, w, h, false);
+            });
+        }
     }
 }
 

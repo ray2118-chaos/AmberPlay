@@ -13,7 +13,6 @@ pub mod widgets;
 
 pub use shortcuts::{mods_from_gpui, vk_from_key_name};
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{Overlay, Ui};
@@ -87,6 +86,17 @@ impl Overlay {
                     self.video_quality_custom = true;
                 }
                 "img-q" => c.image.quality = (1.0 + t * 99.0).round() as u8,
+                "theme-r" | "theme-g" | "theme-b" => {
+                    let mut rgb = theme::parse_hex_rgb(&c.general.accent_color);
+                    let v = (t * 255.0).round() as u8;
+                    match key {
+                        "theme-r" => rgb[0] = v,
+                        "theme-g" => rgb[1] = v,
+                        _ => rgb[2] = v,
+                    }
+                    c.general.accent_color = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                    self.theme_custom = true;
+                }
                 _ => return,
             }
         }
@@ -145,7 +155,13 @@ impl Overlay {
             .w(g.l(240.0))
             .h(g.l(76.0))
             .bg(if active_section.is_some() { widgets::back_bg() } else { accent })
-            .hover(move |s| s.bg(if active_section.is_some() { widgets::back_hover() } else { widgets::done_hover() }))
+            .hover(move |s| {
+                s.bg(if active_section.is_some() {
+                    widgets::back_hover()
+                } else {
+                    theme::brighten(accent, 0.06)
+                })
+            })
             .flex()
             .items_center()
             .justify_center()
@@ -196,13 +212,7 @@ impl Overlay {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(g.font(18.5)).font_weight(FontWeight::BOLD).text_color(white).child(heading))
-                    .when(active_section == Some(SettingsSection::Notifications), |d| {
-                        let on = self.cfg.read().general.show_notifications;
-                        d.child(self.pill_toggle(g, ui, "notif-master", on, |this, cx| {
-                            this.edit(cx, |c| c.general.show_notifications = !c.general.show_notifications);
-                        }, cx))
-                    }),
+                    .child(div().text_size(g.font(18.5)).font_weight(FontWeight::BOLD).text_color(white).child(heading)),
             )
             .child(
                 div()

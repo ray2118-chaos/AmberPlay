@@ -26,6 +26,38 @@ pub fn amberplay_red() -> Rgba {
     rgba8(229, 57, 53, 255)
 }
 
+pub fn parse_hex_rgb(hex: &str) -> [u8; 3] {
+    let s = hex.trim().trim_start_matches('#');
+    if s.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&s[0..2], 16),
+            u8::from_str_radix(&s[2..4], 16),
+            u8::from_str_radix(&s[4..6], 16),
+        ) {
+            return [r, g, b];
+        }
+    }
+    [229, 57, 53]
+}
+
+pub fn accent_from_hex(hex: &str) -> Rgba {
+    let [r, g, b] = parse_hex_rgb(hex);
+    rgba8(r, g, b, 255)
+}
+
+pub fn with_alpha(c: Rgba, a: u8) -> Rgba {
+    Rgba { r: c.r, g: c.g, b: c.b, a: a as f32 / 255.0 }
+}
+
+pub fn brighten(c: Rgba, amt: f32) -> Rgba {
+    Rgba {
+        r: (c.r + amt).min(1.0),
+        g: (c.g + amt).min(1.0),
+        b: (c.b + amt).min(1.0),
+        a: c.a,
+    }
+}
+
 pub fn colors(tint: Rgba) -> Colors {
     Colors {
         tint,

@@ -89,7 +89,7 @@ impl Overlay {
                     .px(g.l(12.0))
                     .py(g.l(8.0))
                     .mb(g.l(6.0))
-                    .bg(rgba8(229, 57, 53, 40))
+                    .bg(theme::with_alpha(accent, 40))
                     .border(px(1.0))
                     .border_color(accent)
                     .text_size(g.font(13.0))
