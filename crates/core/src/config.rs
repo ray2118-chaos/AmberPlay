@@ -435,6 +435,15 @@ pub struct GeneralConfig {
     pub hud_show_camera: bool,
     /// Accent color as `#RRGGBB` (e.g. `#E53935`, `#76B900`, `#2196F3`).
     pub accent_color: String,
+    /// Notification hold duration: `"fast"` (2 s), `"normal"` (4 s), `"slow"` (6 s).
+    pub notification_speed: String,
+    pub notify_recording_started: bool,
+    pub notify_recording_saved: bool,
+    pub notify_replay_toggled: bool,
+    pub notify_replay_saved: bool,
+    pub notify_screenshot_saved: bool,
+    pub notify_mic_toggled: bool,
+    pub notify_errors: bool,
 }
 
 impl Default for GeneralConfig {
@@ -453,6 +462,14 @@ impl Default for GeneralConfig {
             hud_show_mic: true,
             hud_show_camera: true,
             accent_color: "#E53935".into(),
+            notification_speed: "normal".into(),
+            notify_recording_started: true,
+            notify_recording_saved: true,
+            notify_replay_toggled: true,
+            notify_replay_saved: true,
+            notify_screenshot_saved: true,
+            notify_mic_toggled: true,
+            notify_errors: true,
         }
     }
 }

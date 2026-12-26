@@ -9,6 +9,7 @@ mod folder_picker;
 mod front;
 mod hotkeys;
 mod hud;
+mod notifications;
 mod settings;
 mod startup;
 mod theme;
@@ -325,6 +326,34 @@ fn ensure_overlay_window(
     .detach();
 }
 
+fn notice_from_event(ev: amberplay_core::EngineEvent, c: &Config) -> Option<notifications::Notice> {
+    use amberplay_core::EngineEvent;
+    use notifications::Notice;
+    let g = &c.general;
+    match ev {
+        EngineEvent::RecordingStarted(_) => g.notify_recording_started.then_some(Notice::RecordingStarted),
+        EngineEvent::RecordingPaused => g.notify_recording_started.then_some(Notice::RecordingPaused),
+        EngineEvent::RecordingResumed => g.notify_recording_started.then_some(Notice::RecordingResumed),
+        EngineEvent::RecordingSaved { .. } => g.notify_recording_saved.then_some(Notice::RecordingSaved),
+        EngineEvent::ReplayStarted => g.notify_replay_toggled.then_some(Notice::ReplayOn),
+        EngineEvent::ReplayStopped => g.notify_replay_toggled.then_some(Notice::ReplayOff),
+        EngineEvent::ReplaySaved { duration_secs, .. } => {
+            if !g.notify_replay_saved {
+                return None;
+            }
+            let s = duration_secs.round() as u64;
+            let txt = if s >= 60 { format!("{}m {}s", s / 60, s % 60) } else { format!("{s}s") };
+            Some(Notice::ReplaySaved(txt))
+        }
+        EngineEvent::ScreenshotSaved { .. } => g.notify_screenshot_saved.then_some(Notice::ScreenshotSaved),
+        EngineEvent::CaptureMethodSwitched { to, .. } => {
+            c.video.auto_switch.notify_on_switch.then_some(Notice::CaptureSwitched(to.label().into()))
+        }
+        EngineEvent::Info(s) => Some(Notice::Info(s)),
+        EngineEvent::Error(s) => g.notify_errors.then_some(Notice::Error(s)),
+    }
+}
+
 fn main() {
     detector::enable_dpi_awareness();
     if !claim_single_instance() {
@@ -334,6 +363,10 @@ fn main() {
     let start_shown = !args.iter().any(|a| a == "--minimized" || a == "--startup");
 
     let cfg = Arc::new(RwLock::new(Config::load()));
+    notifications::set_capture_hidden(cfg.read().general.hide_ui_from_capture);
+    notifications::set_speed(&cfg.read().general.notification_speed);
+    notifications::set_accent(theme::parse_hex_rgb(&cfg.read().general.accent_color));
+    let notifier = notifications::Notifier::spawn();
     let engine = Rc::new(RefCell::new(Some(Engine::spawn(cfg.read().clone()))));
     let initial_st = engine.borrow().as_ref().map(|e| e.status()).unwrap_or_default();
     let hud_handle = Arc::new(hud::Hud::spawn(hud::HudState::from_cfg_status(
@@ -383,6 +416,7 @@ fn main() {
             let engine = engine.clone();
             let hotkeys = hotkeys.clone();
             let hud_handle = hud_handle.clone();
+            let notifier = notifier.clone();
             cx.spawn(async move |cx| {
                 while let Some(m) = ui_rx.next().await {
                     let _ = cx.update(|cx| match m {
@@ -456,14 +490,20 @@ fn main() {
                             }
                         }
                         UiMsg::ToggleMic => {
-                            let muted = {
+                            let (muted, show_n) = {
                                 let mut c = cfg.write();
                                 c.audio.mic_muted = !c.audio.mic_muted;
                                 let _ = c.save();
-                                c.audio.mic_muted
+                                (c.audio.mic_muted, c.general.show_notifications && c.general.notify_mic_toggled)
                             };
                             if let Some(ref e) = *engine.borrow() {
                                 e.send(EngineCommand::SetMicMuted(muted));
+                            }
+                            if show_n {
+                                notifier.show(
+                                    if muted { notifications::Notice::MicMuted } else { notifications::Notice::MicUnmuted },
+                                    0,
+                                );
                             }
                         }
                     });
@@ -481,6 +521,7 @@ fn main() {
             let engine = engine.clone();
             let hotkeys = hotkeys.clone();
             let hud_handle = hud_handle.clone();
+            let notifier = notifier.clone();
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -517,7 +558,17 @@ fn main() {
                         let st = {
                             let eng = engine.borrow();
                             if let Some(ref e) = *eng {
-                                while e.events.try_recv().is_ok() {}
+                                let c = cfg.read();
+                                notifications::set_capture_hidden(c.general.hide_ui_from_capture);
+                                notifications::set_speed(&c.general.notification_speed);
+                                notifications::set_accent(theme::parse_hex_rgb(&c.general.accent_color));
+                                while let Ok(ev) = e.events.try_recv() {
+                                    if c.general.show_notifications {
+                                        if let Some(notice) = notice_from_event(ev, &c) {
+                                            notifier.show(notice, 0);
+                                        }
+                                    }
+                                }
                                 e.status()
                             } else {
                                 amberplay_core::EngineStatus::default()
