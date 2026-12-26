@@ -602,6 +602,7 @@ fn run_engine(
         CaptureMode::Auto => detector::classify_window(&fg_watcher.snapshot(), &cfg.video.auto_switch).0,
     };
     let mut sm = SwitchStateMachine::new(initial_method);
+    let mut last_fg_poll = Instant::now();
     let mut pipeline: Option<LivePipeline> = None;
     let mut ring: Option<Ring> = None;
     let mut recording: Option<ActiveRecording> = None;
@@ -993,7 +994,17 @@ fn run_engine(
                 }
             } else {
                 let _ = fg_dirty.swap(false, Ordering::AcqRel);
-                let snap = fg_watcher.snapshot();
+                // Re-inspect every 250 ms while actively capturing in Auto mode so
+                // windowed <-> fullscreen toggles on the SAME window (e.g. emulator F11/Alt+Enter,
+                // where EVENT_SYSTEM_FOREGROUND does not fire) still trigger DXGI <-> WGC.
+                let snap = if cfg.video.capture_mode == CaptureMode::Auto
+                    && last_fg_poll.elapsed() >= Duration::from_millis(250)
+                {
+                    last_fg_poll = Instant::now();
+                    detector::inspect_foreground()
+                } else {
+                    fg_watcher.snapshot()
+                };
                 let from = sm.current();
                 if let Some((to, reason)) = sm.evaluate(cfg.video.capture_mode, &snap, &cfg.video.auto_switch, Instant::now()) {
                     if let Ok(()) = p.capture.lock().switch_to(to) {

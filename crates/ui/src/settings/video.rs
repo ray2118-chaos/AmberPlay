@@ -13,11 +13,15 @@ impl Overlay {
         let v = self.cfg.read().video.clone();
         let secs = v.replay_seconds;
         let mbps = (v.bitrate_kbps / 1000).max(1);
-        let q_mode = match (v.bitrate_kbps, v.fps) {
-            (8000, 30) => "low",
-            (16000, 60) => "med",
-            (30000, 60) => "high",
-            _ => "custom",
+        let q_mode = if self.video_quality_custom {
+            "custom"
+        } else {
+            match (v.bitrate_kbps, v.fps) {
+                (8000, 30) => "low",
+                (16000, 60) => "med",
+                (30000, 60) => "high",
+                _ => "custom",
+            }
         };
         let cap_id = match v.capture_mode {
             CaptureMode::Auto => "auto",
@@ -72,10 +76,22 @@ impl Overlay {
                             .w_full()
                             .flex()
                             .gap(g.l(4.0))
-                            .child(self.seg_btn(g, ui, ElementId::Name("q-low".into()), "Low", q_mode == "low", |this, cx| this.edit(cx, |c| { c.video.bitrate_kbps = 8000; c.video.fps = 30; }), cx))
-                            .child(self.seg_btn(g, ui, ElementId::Name("q-med".into()), "Medium", q_mode == "med", |this, cx| this.edit(cx, |c| { c.video.bitrate_kbps = 16000; c.video.fps = 60; }), cx))
-                            .child(self.seg_btn(g, ui, ElementId::Name("q-high".into()), "High", q_mode == "high", |this, cx| this.edit(cx, |c| { c.video.bitrate_kbps = 30000; c.video.fps = 60; }), cx))
-                            .child(self.seg_btn(g, ui, ElementId::Name("q-cus".into()), "Custom", q_mode == "custom", |_, _| {}, cx)),
+                            .child(self.seg_btn(g, ui, ElementId::Name("q-low".into()), "Low", q_mode == "low", |this, cx| {
+                                this.video_quality_custom = false;
+                                this.edit(cx, |c| { c.video.bitrate_kbps = 8000; c.video.fps = 30; });
+                            }, cx))
+                            .child(self.seg_btn(g, ui, ElementId::Name("q-med".into()), "Medium", q_mode == "med", |this, cx| {
+                                this.video_quality_custom = false;
+                                this.edit(cx, |c| { c.video.bitrate_kbps = 16000; c.video.fps = 60; });
+                            }, cx))
+                            .child(self.seg_btn(g, ui, ElementId::Name("q-high".into()), "High", q_mode == "high", |this, cx| {
+                                this.video_quality_custom = false;
+                                this.edit(cx, |c| { c.video.bitrate_kbps = 30000; c.video.fps = 60; });
+                            }, cx))
+                            .child(self.seg_btn(g, ui, ElementId::Name("q-cus".into()), "Custom", q_mode == "custom", |this, cx| {
+                                this.video_quality_custom = true;
+                                cx.notify();
+                            }, cx)),
                     ),
             )
             .child(
@@ -94,7 +110,12 @@ impl Overlay {
                         g, ui, "fps_pick",
                         vec![("30".into(), "30 FPS".into()), ("60".into(), "60 FPS".into()), ("90".into(), "90 FPS".into()), ("120".into(), "120 FPS".into()), ("144".into(), "144 FPS".into()), ("240".into(), "240 FPS".into())],
                         &v.fps.to_string(),
-                        Rc::new(|this, id, cx| if let Ok(f) = id.parse::<u32>() { this.edit(cx, |c| c.video.fps = f); }),
+                        Rc::new(|this, id, cx| {
+                            if let Ok(f) = id.parse::<u32>() {
+                                this.video_quality_custom = true;
+                                this.edit(cx, |c| c.video.fps = f);
+                            }
+                        }),
                         cx,
                     ))),
             )
@@ -117,7 +138,7 @@ impl Overlay {
                     .gap(g.l(16.0))
                     .child(div().flex_1().flex().flex_col().child(self.field_label(g, "Codec:")).child(self.combo(
                         g, ui, "v_codec",
-                        vec![("h264".into(), "H.264".into()), ("hevc".into(), "HEVC".into()), ("av1".into(), "AV1".into()), ("auto".into(), "Auto".into())],
+                        vec![("h264".into(), "H.264 (AVC)".into()), ("hevc".into(), "H.265 (HEVC)".into()), ("av1".into(), "AV1".into()), ("auto".into(), "Auto".into())],
                         codec_id,
                         Rc::new(|this, id, cx| this.edit(cx, |c| c.video.codec = match id.as_str() { "hevc" => VideoCodec::Hevc, "av1" => VideoCodec::Av1, "auto" => VideoCodec::Auto, _ => VideoCodec::H264 })),
                         cx,
@@ -149,7 +170,6 @@ impl Overlay {
                     .child(self.seg_btn(g, ui, ElementId::Name("cm-709".into()), "BT.709", v.color_matrix == ColorMatrix::Bt709, |this, cx| this.edit(cx, |c| c.video.color_matrix = ColorMatrix::Bt709), cx))
                     .child(self.seg_btn(g, ui, ElementId::Name("cm-601".into()), "BT.601", v.color_matrix == ColorMatrix::Bt601, |this, cx| this.edit(cx, |c| c.video.color_matrix = ColorMatrix::Bt601), cx)),
             )
-            .child(self.toggle_row(g, ui, "as-tog", "Auto-switch DXGI ↔ WGC", v.auto_switch.enabled, |this, cx| this.edit(cx, |c| c.video.auto_switch.enabled = !c.video.auto_switch.enabled), cx))
             .child(self.toggle_row(g, ui, "cur-tog", "Capture cursor", v.capture_cursor, |this, cx| this.edit(cx, |c| c.video.capture_cursor = !c.video.capture_cursor), cx))
     }
 }

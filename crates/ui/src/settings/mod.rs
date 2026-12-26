@@ -80,8 +80,12 @@ impl Overlay {
                 "vid-br" => {
                     let mbps = (1.0 + t * (130.0 - 1.0)).round() as u32;
                     c.video.bitrate_kbps = mbps * 1000;
+                    self.video_quality_custom = true;
                 }
-                "cqp-br" => c.video.cqp_quality = (1.0 + t * 99.0).round() as u32,
+                "cqp-br" => {
+                    c.video.cqp_quality = (1.0 + t * 99.0).round() as u32;
+                    self.video_quality_custom = true;
+                }
                 "img-q" => c.image.quality = (1.0 + t * 99.0).round() as u8,
                 _ => return,
             }

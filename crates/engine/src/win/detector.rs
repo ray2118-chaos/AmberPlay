@@ -283,7 +283,6 @@ impl SwitchStateMachine {
                 (ActiveCaptureMethod::Wgc, "manual WGC mode".into())
             }
             CaptureMode::ForceDxgi => (ActiveCaptureMethod::Dxgi, "manual DXGI mode".into()),
-            CaptureMode::Auto if !cfg.enabled => (ActiveCaptureMethod::Dxgi, "auto-switch disabled".into()),
             CaptureMode::Auto => classify_window(snap, cfg),
         };
         if desired == self.current {
@@ -291,7 +290,7 @@ impl SwitchStateMachine {
             return None;
         }
         // Manual mode switches happen instantly.
-        let delay = if mode != CaptureMode::Auto || !cfg.enabled {
+        let delay = if mode != CaptureMode::Auto {
             Duration::ZERO
         } else if desired == ActiveCaptureMethod::Wgc {
             Duration::from_millis(cfg.to_wgc_delay_ms)
