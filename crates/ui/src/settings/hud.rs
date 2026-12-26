@@ -28,8 +28,13 @@ impl Overlay {
                 badges.push(("menu/mic.svg", theme::white()));
             }
         }
+        let cam_on = self.camera.is_on();
         if gen.hud_show_camera {
-            badges.push(("menu/camera-off.svg", rgba8(135, 140, 148, 255)));
+            if cam_on {
+                badges.push(("menu/camera.svg", theme::white()));
+            } else {
+                badges.push(("menu/camera-off.svg", rgba8(135, 140, 148, 255)));
+            }
         }
 
         // Monitor preview dimensions (16:9).
@@ -135,7 +140,7 @@ impl Overlay {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(self.field_label(g, "Icon size:"))
+                                    .child(self.field_label(g, "HUD size (12–96 px):"))
                                     .child(self.slider(
                                         g,
                                         ui,

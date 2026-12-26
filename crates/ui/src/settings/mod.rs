@@ -71,6 +71,9 @@ const ROWS: &[Row] = &[
 impl Overlay {
     /// Applies a normalized slider fraction (`0.0..=1.0`) in memory for smooth dragging.
     pub fn apply_slider(&mut self, key: &'static str, t: f32, cx: &mut Context<Self>) {
+        if matches!(key, "rp-len" | "vid-br" | "cqp-br") && (self.st.recording || self.st.replay_running) {
+            return;
+        }
         let t = t.clamp(0.0, 1.0);
         {
             let mut c = self.cfg.write();
@@ -186,6 +189,49 @@ impl Overlay {
             Some(SettingsSection::Screenshots) => ("Screenshots", self.sub_screenshots(g, ui, cx)),
             Some(SettingsSection::Notifications) => ("Notifications", self.sub_notifications(g, ui, cx)),
             Some(SettingsSection::General) => ("General", self.sub_general(g, ui, cx)),
+        };
+
+        let locked = (self.st.recording || self.st.replay_running)
+            && matches!(
+                active_section,
+                Some(SettingsSection::VideoCapture | SettingsSection::Recordings | SettingsSection::Audio)
+            );
+        let content_body = if locked {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(g.l(14.0))
+                .child(
+                    div()
+                        .w_full()
+                        .px(g.l(14.0))
+                        .py(g.l(10.0))
+                        .bg(theme::with_alpha(accent, 38))
+                        .border(px(1.0))
+                        .border_color(accent)
+                        .text_size(g.font(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(white)
+                        .child("Turn off Instant Replay and Recording to change settings."),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .opacity(0.42)
+                        .child(content_body)
+                        .child(
+                            div()
+                                .id("settings-lock-blocker")
+                                .absolute()
+                                .inset_0()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(|_, _, cx| cx.stop_propagation()),
+                        ),
+                )
+        } else {
+            content_body
         };
 
         let center_panel = div()

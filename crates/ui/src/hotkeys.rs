@@ -21,10 +21,12 @@ pub enum HotkeyAction {
     Escape,
     ToggleReplay,
     SaveReplay,
+    SaveReplay1Min,
+    SaveReplay10Min,
     ToggleRecording,
     TogglePause,
     Screenshot,
-    ScreenshotWindow,
+    ScreenshotRegion,
     ToggleMic,
 }
 
@@ -89,10 +91,12 @@ impl Hotkeys {
         push(&mut list, cfg.toggle_overlay, HotkeyAction::ToggleUi);
         push(&mut list, cfg.toggle_replay, HotkeyAction::ToggleReplay);
         push(&mut list, cfg.save_replay, HotkeyAction::SaveReplay);
+        push(&mut list, cfg.save_replay_1min, HotkeyAction::SaveReplay1Min);
+        push(&mut list, cfg.save_replay_10min, HotkeyAction::SaveReplay10Min);
         push(&mut list, cfg.toggle_recording, HotkeyAction::ToggleRecording);
         push(&mut list, cfg.pause_recording, HotkeyAction::TogglePause);
         push(&mut list, cfg.screenshot_monitor, HotkeyAction::Screenshot);
-        push(&mut list, cfg.screenshot_window, HotkeyAction::ScreenshotWindow);
+        push(&mut list, cfg.screenshot_window, HotkeyAction::ScreenshotRegion);
         push(&mut list, cfg.toggle_mic_mute, HotkeyAction::ToggleMic);
         if ui_open {
             list.push((Hotkey::key(0, 0x1B), HotkeyAction::Escape));

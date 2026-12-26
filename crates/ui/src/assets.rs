@@ -7,6 +7,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 const MENU: &[(&str, &[u8])] = &[
     ("menu/audio.svg", include_bytes!("../assets/menu/audio.svg")),
     ("menu/bell.svg", include_bytes!("../assets/menu/bell.svg")),
+    ("menu/camera.svg", include_bytes!("../assets/menu/camera.svg")),
     ("menu/camera-off.svg", include_bytes!("../assets/menu/camera-off.svg")),
     ("menu/close.svg", include_bytes!("../assets/menu/close.svg")),
     ("menu/gallery.svg", include_bytes!("../assets/menu/gallery.svg")),

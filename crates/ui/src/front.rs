@@ -28,8 +28,24 @@ const STATUS: f32 = 15.6;
 const HOTKEY: f32 = 11.4;
 const MENU_TEXT: f32 = 15.6;
 
-/// Dropdown owners: tiles 0..=2, microphone button 3.
+/// Dropdown owners: tiles 0..=2, microphone button 3, camera button 4.
 const MIC: usize = 3;
+const CAM: usize = 4;
+
+fn fmt_hms(d: std::time::Duration) -> String {
+    let total = d.as_secs();
+    format!("{:02}:{:02}:{:02}", total / 3600, (total % 3600) / 60, total % 60)
+}
+
+fn fmt_replay_status(secs: u32) -> String {
+    if secs % 60 == 0 {
+        format!("On • {} min", secs / 60)
+    } else if secs >= 60 {
+        format!("On • {}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("On • {secs} sec")
+    }
+}
 
 /// Reference pixels -> logical pixels.
 #[derive(Clone, Copy)]
@@ -177,21 +193,28 @@ impl Overlay {
 
         // Centre: Instant Replay, Record, Screenshot.
         let replay_on = st.replay_running;
+        let replay_secs = self.cfg.read().video.replay_seconds;
         let recording = st.recording;
         let paused = recording && st.recording_paused;
-        let record_status = if !recording {
-            "Not recording"
-        } else if paused {
-            "Paused"
+        let elapsed_str = fmt_hms(st.recording_elapsed);
+        let replay_status = if replay_on {
+            fmt_replay_status(replay_secs)
         } else {
-            "Recording"
+            "Off".into()
+        };
+        let record_status = if !recording {
+            "Not recording".into()
+        } else if paused {
+            format!("Paused • {elapsed_str}")
+        } else {
+            format!("Recording • {elapsed_str}")
         };
         let tiles = [
-            ("Instant Replay", replay_on, if replay_on { "On" } else { "Off" }),
-            ("Record", recording, record_status),
-            ("Screenshot", false, "Capture"),
+            ("Instant Replay", hk(sc.toggle_replay), replay_on, replay_status),
+            ("Record", hk(sc.toggle_recording), recording, record_status),
+            ("Screenshot", hk(sc.screenshot_monitor), false, "Capture".into()),
         ];
-        for (i, (title, active, status)) in tiles.into_iter().enumerate() {
+        for (i, (title, title_hk, active, status)) in tiles.into_iter().enumerate() {
             let x0 = 460.0 + 240.0 * i as f32;
             let tile_cx = x0 + 120.0;
             let open = self.open_tile == Some(i);
@@ -204,15 +227,18 @@ impl Overlay {
                             cx.notify();
                         })),
                 )
-                .child(text(g, title, tile_cx, 185.0, BOLD, true, white, true))
+                .child(text(g, title, tile_cx, 178.0, BOLD, true, white, true))
+                .when(!title_hk.is_empty(), |d| {
+                    d.child(text(g, title_hk, tile_cx, 203.0, HOTKEY, false, grey(HOTKEY_GREY), true))
+                })
                 .child(match i {
-                    0 => svg_at(g, "menu/replay.svg", 536.0, 225.0, 624.0, 333.0)
+                    0 => svg_at(g, "menu/replay.svg", 536.0, 227.0, 624.0, 335.0)
                         .text_color(color)
                         .into_any_element(),
-                    1 => svg_at(g, "menu/record.svg", 777.0, 236.0, 874.0, 328.0)
+                    1 => svg_at(g, "menu/record.svg", 777.0, 238.0, 874.0, 330.0)
                         .text_color(color)
                         .into_any_element(),
-                    _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 236.0, 1105.0, 327.0)
+                    _ => svg_at(g, "menu/screenshot_tile.svg", 1014.0, 238.0, 1105.0, 329.0)
                         .text_color(color)
                         .into_any_element(),
                 })
@@ -228,9 +254,10 @@ impl Overlay {
                 ));
         }
 
-        // Right column: taller Gallery (240x160) on top; Mic, Camera (off), Settings (3x 80x80) below.
+        // Right column: taller Gallery (240x160) on top; Mic, Camera, Settings (3x 80x80) below.
         let videos = paths::videos_root();
         let mic_on = !mic_muted;
+        let cam_on = self.camera.is_on();
         let items_label = if self.gallery_count == 1 {
             "1 item".to_string()
         } else {
@@ -261,7 +288,13 @@ impl Overlay {
                         cx.notify();
                     })),
             )
-            .child(self.cell(g, ui, "r-cam", 1300.0, 320.0, 80.0, 80.0, false))
+            .child(
+                self.cell(g, ui, "r-cam", 1300.0, 320.0, 80.0, 80.0, self.open_tile == Some(CAM))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_tile = if this.open_tile == Some(CAM) { None } else { Some(CAM) };
+                        cx.notify();
+                    })),
+            )
             .child(
                 self.cell(g, ui, "r-settings", 1380.0, 320.0, 80.0, 80.0, false).on_click(
                     cx.listener(|this, _, _, cx| this.open_settings(cx)),
@@ -282,8 +315,15 @@ impl Overlay {
                 .text_color(if mic_on { white } else { grey(STATUS_GREY) }),
             )
             .child(
-                svg_at(g, "menu/camera-off.svg", 1320.0, 345.0, 1359.0, 374.0)
-                    .text_color(grey(STATUS_GREY)),
+                svg_at(
+                    g,
+                    if cam_on { "menu/camera.svg" } else { "menu/camera-off.svg" },
+                    1320.0,
+                    345.0,
+                    1359.0,
+                    374.0,
+                )
+                .text_color(if cam_on { white } else { grey(STATUS_GREY) }),
             )
             .child(svg_at(g, "menu/gear.svg", 1400.0, 340.0, 1439.0, 379.0));
 
@@ -388,8 +428,8 @@ impl Overlay {
                             hotkey: hk(sc.screenshot_monitor),
                         },
                         Item {
-                            id: "shot_window",
-                            label: "Focused Window".into(),
+                            id: "shot_region",
+                            label: "Select Region".into(),
                             glyph: None,
                             hotkey: hk(sc.screenshot_window),
                         },
@@ -397,6 +437,23 @@ impl Overlay {
                             id: "shot_settings",
                             label: "Settings".into(),
                             glyph: None,
+                            hotkey: String::new(),
+                        },
+                    ],
+                ),
+                CAM => (
+                    1220.0,
+                    vec![
+                        Item {
+                            id: "cam_on",
+                            label: "On".into(),
+                            glyph: cam_on.then_some(Icon::play),
+                            hotkey: String::new(),
+                        },
+                        Item {
+                            id: "cam_off",
+                            label: "Off".into(),
+                            glyph: (!cam_on).then_some(Icon::play),
                             hotkey: String::new(),
                         },
                     ],
@@ -588,26 +645,41 @@ impl Overlay {
                 });
                 return;
             }
-            "shot_window" => {
+            "shot_region" => {
                 self.hide(cx);
-                self.send(EngineCommand::TakeScreenshot {
-                    mode: ScreenshotMode::FocusedWindow,
-                    output: None,
-                });
+                self.take_region_screenshot();
                 return;
             }
             "shot_settings" => {
                 self.open_settings_at(crate::settings::SettingsSection::Screenshots, cx);
                 return;
             }
+            "cam_on" | "cam_off" => {
+                let on = id == "cam_on";
+                self.camera.set_capture_hidden(self.cfg.read().general.hide_ui_from_capture);
+                self.camera.set_on(on, self.notifier.clone());
+                self.sync_hud();
+            }
             "mic_on" | "mic_off" => {
                 let muted = id == "mic_off";
-                {
+                let show_n = {
                     let mut c = self.cfg.write();
                     c.audio.mic_muted = muted;
                     let _ = c.save();
-                }
+                    c.general.show_notifications && c.general.notify_mic_toggled
+                };
                 self.send(EngineCommand::SetMicMuted(muted));
+                if show_n {
+                    self.notifier.show(
+                        if muted {
+                            crate::notifications::Notice::MicMuted
+                        } else {
+                            crate::notifications::Notice::MicUnmuted
+                        },
+                        0,
+                    );
+                }
+                self.sync_hud();
             }
             _ => {}
         }

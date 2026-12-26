@@ -46,12 +46,13 @@ pub struct HudState {
     pub recording_paused: bool,
     pub replay_running: bool,
     pub mic_muted: bool,
+    pub camera_on: bool,
     pub hide_from_capture: bool,
     pub accent_rgb: [u8; 3],
 }
 
 impl HudState {
-    pub fn from_cfg_status(cfg: &Config, st: &EngineStatus) -> Self {
+    pub fn from_cfg_status(cfg: &Config, st: &EngineStatus, camera_on: bool) -> Self {
         let g = &cfg.general;
         Self {
             enabled: g.hud_enabled,
@@ -67,6 +68,7 @@ impl HudState {
             recording_paused: st.recording_paused,
             replay_running: st.replay_running,
             mic_muted: cfg.audio.mic_muted || st.mic_muted,
+            camera_on,
             hide_from_capture: g.hide_ui_from_capture,
             accent_rgb: crate::theme::parse_hex_rgb(&g.accent_color),
         }
@@ -181,7 +183,8 @@ fn run_hud_thread(state: Arc<Mutex<(HudState, Option<HudState>)>>, ready: crossb
         let replay_src = render_replay_icon(128);
         let mic_on_src = render_mic_icon(64, false);
         let mic_off_src = render_mic_icon(64, true);
-        let cam_off_src = render_cam_off_icon(64);
+        let cam_on_src = render_cam_icon(64, false);
+        let cam_off_src = render_cam_icon(64, true);
 
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_QUIT {
@@ -212,6 +215,7 @@ fn run_hud_thread(state: Arc<Mutex<(HudState, Option<HudState>)>>, ready: crossb
                     &replay_src,
                     &mic_on_src,
                     &mic_off_src,
+                    &cam_on_src,
                     &cam_off_src,
                 );
                 let (w, h) = (bmp.width() as i32, bmp.height() as i32);
@@ -314,6 +318,7 @@ fn render_hud_bitmap(
     replay_src: &RgbaImage,
     mic_on_src: &RgbaImage,
     mic_off_src: &RgbaImage,
+    cam_on_src: &RgbaImage,
     cam_off_src: &RgbaImage,
 ) -> RgbaImage {
     let icon_sz = s.size_px.clamp(12, 96);
@@ -351,7 +356,12 @@ fn render_hud_bitmap(
         badges.push(tint_icon(src, icon_sz, color));
     }
     if s.show_camera {
-        badges.push(tint_icon(cam_off_src, icon_sz, grey));
+        let (src, color) = if s.camera_on {
+            (cam_on_src, white)
+        } else {
+            (cam_off_src, grey)
+        };
+        badges.push(tint_icon(src, icon_sz, color));
     }
 
     let n = badges.len().max(1) as u32;
@@ -555,8 +565,8 @@ fn render_mic_icon(sz: u32, slash: bool) -> RgbaImage {
     img
 }
 
-/// Renders a crisp 64x64 anti-aliased camera-off icon.
-fn render_cam_off_icon(sz: u32) -> RgbaImage {
+/// Renders a crisp 64x64 anti-aliased camera icon (`slash = true` when off).
+fn render_cam_icon(sz: u32, slash: bool) -> RgbaImage {
     let mut img = RgbaImage::new(sz, sz);
     let ss = 4u32;
     let f = (sz * ss) as f32;
@@ -570,9 +580,11 @@ fn render_cam_off_icon(sz: u32) -> RgbaImage {
                     let body = sd_round_box(u, v, 0.10, 0.25, 0.68, 0.75, 0.07) <= 0.0;
                     let lens = u >= 0.70 && u <= 0.92 && (v - 0.5).abs() <= (u - 0.66) * 0.92;
                     let mut on = body || lens;
-                    let d_slash = sd_capsule(u, v, 0.14, 0.84, 0.86, 0.16, 0.038);
-                    if d_slash <= 0.04 {
-                        on = d_slash <= 0.0;
+                    if slash {
+                        let d_slash = sd_capsule(u, v, 0.14, 0.84, 0.86, 0.16, 0.038);
+                        if d_slash <= 0.04 {
+                            on = d_slash <= 0.0;
+                        }
                     }
                     if on {
                         hit += 1;

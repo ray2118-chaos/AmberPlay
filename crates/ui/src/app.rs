@@ -17,8 +17,10 @@ use amberplay_engine::win::engine::Engine;
 use gpui_kit::*;
 use parking_lot::RwLock;
 
+use crate::camera::Camera;
 use crate::hotkeys::Hotkeys;
 use crate::hud::{Hud, HudState};
+use crate::notifications::Notifier;
 use crate::settings::{SettingsSection, mods_from_gpui, vk_from_key_name};
 use crate::theme::{self, Colors, FONT, Scale, rgba8};
 
@@ -40,6 +42,8 @@ pub struct Overlay {
     engine: Rc<RefCell<Option<Engine>>>,
     hotkeys: Arc<Hotkeys>,
     hud: Arc<Hud>,
+    pub camera: Arc<Camera>,
+    pub notifier: Notifier,
     pub page: Page,
     pub open_tile: Option<usize>,
     pub selected_section: Option<SettingsSection>,
@@ -68,6 +72,8 @@ impl Overlay {
         engine: Rc<RefCell<Option<Engine>>>,
         hotkeys: Arc<Hotkeys>,
         hud: Arc<Hud>,
+        camera: Arc<Camera>,
+        notifier: Notifier,
         show: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -89,6 +95,8 @@ impl Overlay {
             engine,
             hotkeys,
             hud,
+            camera,
+            notifier,
             page: Page::Front,
             open_tile: None,
             selected_section: None,
@@ -147,18 +155,28 @@ impl Overlay {
         };
         if hide_changed {
             let rect = self.visible.then(crate::focused_monitor_rect);
+            self.camera.set_capture_hidden(snapshot.general.hide_ui_from_capture);
             crate::set_capture_hidden_and_realign(self.hwnd, snapshot.general.hide_ui_from_capture, rect);
         }
         if hk_changed && self.editing_hotkey.is_none() {
             self.hotkeys.apply(&snapshot.shortcuts, self.visible);
         }
-        self.hud.sync(HudState::from_cfg_status(&snapshot, &self.st));
+        self.hud.sync(HudState::from_cfg_status(&snapshot, &self.st, self.camera.is_on()));
         self.send(EngineCommand::UpdateConfig(Box::new(snapshot)));
         cx.notify();
     }
 
     pub fn sync_hud(&self) {
-        self.hud.sync(HudState::from_cfg_status(&self.cfg.read(), &self.st));
+        self.hud.sync(HudState::from_cfg_status(&self.cfg.read(), &self.st, self.camera.is_on()));
+    }
+
+    pub fn take_region_screenshot(&self) {
+        let rgb = crate::theme::parse_hex_rgb(&self.cfg.read().general.accent_color);
+        let engine = self.engine.clone();
+        // Send through a lightweight channel? Engine::send is cheap, capture the sender via main thread
+        // by storing a copy of `cmd` inside the picker thread? Engine is Rc, so trigger via global sender.
+        let _ = engine;
+        crate::trigger_region_screenshot(rgb);
     }
 
     pub fn pick_folder(

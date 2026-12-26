@@ -5,7 +5,6 @@
 //! activates, and respects `WDA_EXCLUDEFROMCAPTURE`.
 
 use std::collections::VecDeque;
-use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -97,8 +96,20 @@ pub enum Notice {
     CaptureSwitched(String),
     MicMuted,
     MicUnmuted,
+    CameraOn,
+    CameraOff,
     Info(String),
     Error(String),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Glyph {
+    Record,
+    Replay,
+    Screenshot,
+    Mic { muted: bool },
+    Camera { on: bool },
+    Error,
 }
 
 impl Notice {
@@ -115,12 +126,34 @@ impl Notice {
             Notice::CaptureSwitched(to) => format!("Capture switched to {to}"),
             Notice::MicMuted => "Microphone muted".into(),
             Notice::MicUnmuted => "Microphone unmuted".into(),
+            Notice::CameraOn => "Camera turned on".into(),
+            Notice::CameraOff => "Camera turned off".into(),
             Notice::Info(s) | Notice::Error(s) => s.clone(),
         }
     }
 
+    fn glyph(&self) -> Glyph {
+        match self {
+            Notice::RecordingStarted
+            | Notice::RecordingPaused
+            | Notice::RecordingResumed
+            | Notice::RecordingSaved => Glyph::Record,
+            Notice::ReplayOn | Notice::ReplayOff | Notice::ReplaySaved(_) | Notice::CaptureSwitched(_) => Glyph::Replay,
+            Notice::ScreenshotSaved => Glyph::Screenshot,
+            Notice::MicMuted => Glyph::Mic { muted: true },
+            Notice::MicUnmuted => Glyph::Mic { muted: false },
+            Notice::CameraOn => Glyph::Camera { on: true },
+            Notice::CameraOff => Glyph::Camera { on: false },
+            Notice::Info(_) => Glyph::Record,
+            Notice::Error(_) => Glyph::Error,
+        }
+    }
+
     fn is_dim(&self) -> bool {
-        matches!(self, Notice::ReplayOff | Notice::RecordingPaused | Notice::MicMuted)
+        matches!(
+            self,
+            Notice::ReplayOff | Notice::RecordingPaused | Notice::MicMuted | Notice::CameraOff
+        )
     }
 
     fn is_error(&self) -> bool {
@@ -232,7 +265,7 @@ impl Card {
         } else {
             accent
         };
-        draw_glyph(&mut content, w, h, scale, cy, glyph_col, notice.is_error());
+        draw_glyph(&mut content, w, h, scale, cy, glyph_col, notice.glyph());
         draw_text(&mut content, w, h, scale, &text, long);
         Self { w, h, scale, w_dip, accent: if notice.is_error() { ERR_RED } else { accent }, content }
     }
@@ -571,40 +604,113 @@ fn over(dst: &mut [f32; 4], rgb: [u8; 3], a: f32) {
     dst[3] = a + dst[3] * (1.0 - a);
 }
 
-fn draw_glyph(buf: &mut [[f32; 4]], w: usize, h: usize, scale: f32, cy: f32, rgb: [u8; 3], error: bool) {
-    const R: f32 = 11.5;
-    const STROKE: f32 = 2.6;
-    let (a_start, a_end) = (100f32.to_radians(), (360.0f32 - 4.0).to_radians());
-    let tip_angle = a_end - 2.0 * PI;
+fn point_in_tri(px: f32, py: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
+    let s = |p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)| {
+        (p1.0 - p3.0) * (p2.1 - p3.1) - (p2.0 - p3.0) * (p1.1 - p3.1)
+    };
+    let d1 = s((px, py), a, b);
+    let d2 = s((px, py), b, c);
+    let d3 = s((px, py), c, a);
+    !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+}
+
+fn sd_cap(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, r: f32) -> f32 {
+    let (pax, pay, bax, bay) = (px - ax, py - ay, bx - ax, by - ay);
+    let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
+    ((pax - bax * h).powi(2) + (pay - bay * h).powi(2)).sqrt() - r
+}
+
+fn draw_glyph(buf: &mut [[f32; 4]], w: usize, h: usize, scale: f32, cy: f32, rgb: [u8; 3], glyph: Glyph) {
     let inside = |x: f32, y: f32| -> bool {
+        // Normalize to 0..1 inside a 32x32 logical box centered on (0,0).
+        let u = (x + 16.0) / 32.0;
+        let v = (y + 16.0) / 32.0;
         let r = (x * x + y * y).sqrt();
-        if error {
-            let ring = (r - R).abs() < STROKE / 2.0;
-            let bar = x.abs() < 1.4 && (-6.2..=2.0).contains(&y);
-            let dot = x * x + (y - 5.0).powi(2) < 1.6f32.powi(2);
-            return ring || bar || dot;
+        match glyph {
+            Glyph::Error => {
+                let ring = (r - 11.5).abs() < 1.3;
+                let bar = x.abs() < 1.4 && (-6.2..=2.0).contains(&y);
+                let dot = x * x + (y - 5.0).powi(2) < 1.6f32.powi(2);
+                ring || bar || dot
+            }
+            Glyph::Record => {
+                // Matches `menu/record.svg` (98x93).
+                let rx = u * 100.0 - 1.0;
+                let ry = v * 100.0 - 3.5;
+                let dx = rx - 46.5;
+                let dy = ry - 46.5;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let mut ang = dy.atan2(dx).to_degrees();
+                if ang < 0.0 {
+                    ang += 360.0;
+                }
+                let arc = (dist - 41.5).abs() <= 5.0 && ang >= 112.0;
+                let arrow = point_in_tri(rx, ry, (76.0, 45.5), (98.0, 45.5), (76.0, 64.5));
+                let tail = ((rx - 30.95).powi(2) + (ry - 84.98).powi(2)).sqrt() <= 7.5;
+                let dot = dist <= 16.5;
+                arc || arrow || tail || dot
+            }
+            Glyph::Replay => {
+                // Matches `menu/replay.svg` (89x109).
+                let rx = u * 110.0 - 10.5;
+                let ry = v * 110.0 - 0.5;
+                let dx = rx - 44.5;
+                let dy = ry - 54.5;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let mut ang = dy.atan2(dx).to_degrees();
+                if ang < 0.0 {
+                    ang += 360.0;
+                }
+                let on_ring = (dist - 39.5).abs() <= 5.0;
+                let left_arc = on_ring && (100.0..=262.0).contains(&ang);
+                let right_arc = on_ring && (ang >= 280.0 || ang <= 82.0);
+                let top_arr = point_in_tri(rx, ry, (36.85, 0.04), (55.84, 13.02), (41.16, 30.73));
+                let bot_arr = point_in_tri(rx, ry, (52.15, 108.96), (33.16, 95.98), (47.84, 78.27));
+                let dot = dist <= 16.5;
+                left_arc || right_arc || top_arr || bot_arr || dot
+            }
+            Glyph::Screenshot => {
+                // Matches `menu/screenshot_tile.svg` (4 circular viewfinder arcs + solid dot).
+                let dx = u - 0.5;
+                let dy = v - 0.5;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let mut ang = dy.atan2(dx).to_degrees();
+                if ang < 0.0 {
+                    ang += 360.0;
+                }
+                let q = ang % 90.0;
+                let on_arc = (dist - 0.39).abs() <= 0.055 && (17.0..=73.0).contains(&q);
+                let dot = dist <= 0.16;
+                on_arc || dot
+            }
+            Glyph::Mic { muted } => {
+                let capsule = sd_cap(u, v, 0.5, 0.22, 0.5, 0.48, 0.14) <= 0.0;
+                let cd = ((u - 0.5).powi(2) + (v - 0.48).powi(2)).sqrt();
+                let cradle = v >= 0.46 && (cd - 0.24).abs() <= 0.036;
+                let stem = (u - 0.5).abs() <= 0.04 && (0.72..=0.87).contains(&v);
+                let base = (v - 0.87).abs() <= 0.04 && (u - 0.5).abs() <= 0.18;
+                let mut on = capsule || cradle || stem || base;
+                if muted {
+                    let ds = sd_cap(u, v, 0.16, 0.84, 0.84, 0.16, 0.038);
+                    if ds <= 0.04 {
+                        on = ds <= 0.0;
+                    }
+                }
+                on
+            }
+            Glyph::Camera { on: cam_on } => {
+                let body = (0.12..=0.68).contains(&u) && (0.28..=0.72).contains(&v);
+                let lens = (0.70..=0.90).contains(&u) && (v - 0.5).abs() <= (u - 0.66) * 0.90;
+                let mut on = body || lens;
+                if !cam_on {
+                    let ds = sd_cap(u, v, 0.15, 0.83, 0.85, 0.17, 0.038);
+                    if ds <= 0.04 {
+                        on = ds <= 0.0;
+                    }
+                }
+                on
+            }
         }
-        if r < 4.1 {
-            return true;
-        }
-        let mut ang = y.atan2(x);
-        if ang < a_start {
-            ang += 2.0 * PI;
-        }
-        if (r - R).abs() < STROKE / 2.0 && ang <= a_end {
-            return true;
-        }
-        let (sx, sy) = (R * a_start.cos(), R * a_start.sin());
-        if (x - sx).powi(2) + (y - sy).powi(2) < 2.1f32.powi(2) {
-            return true;
-        }
-        let (cx0, cy0) = (R * tip_angle.cos(), R * tip_angle.sin());
-        let (nx, ny) = (tip_angle.cos(), tip_angle.sin());
-        let (tx, ty) = ((-ny + nx) * std::f32::consts::FRAC_1_SQRT_2, (nx + ny) * std::f32::consts::FRAC_1_SQRT_2);
-        let (px, py) = (x - cx0, y - cy0);
-        let along = px * tx + py * ty;
-        let across = -px * ty + py * tx;
-        (-0.8..5.5).contains(&along) && across.abs() < 4.3 * (1.0 - (along + 0.8) / 6.3)
     };
     let (cx_px, cy_px) = (ICON_CX * scale, cy * scale);
     let half = ICON / 2.0 * scale;

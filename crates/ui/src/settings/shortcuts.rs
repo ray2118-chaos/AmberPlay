@@ -18,7 +18,7 @@ pub const SHORTCUT_SLOTS: [(&str, &str); 11] = [
     ("save_replay_1min", "Save last 1 min"),
     ("save_replay_10min", "Save last 10 min"),
     ("screenshot_monitor", "Screenshot"),
-    ("screenshot_window", "Screenshot window"),
+    ("screenshot_window", "Screenshot region"),
     ("toggle_mic_mute", "Mute microphone"),
     ("push_to_talk", "Push-to-talk"),
 ];
