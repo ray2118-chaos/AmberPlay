@@ -1,8 +1,6 @@
-//! Top-right sliding notification overlay ported from `runitback/crates/overlay` (GPL-3.0-only).
-//!
-//! - Layered, click-through, topmost, never-activating window on its own sleeping thread.
-//! - Uses AmberPlay's dynamic theme accent color, balanced slide/fade timing, and `WDA_EXCLUDEFROMCAPTURE`.
-//! - 0% CPU when idle; shows 300x90 DIP card (up to 460 px wide for errors).
+//! Top-right sliding notification overlay ported from `runitback/crates/overlay` (GPL-3.0-only),
+//! refined with a sleeker thinner card (`300x68 DIP`, `4 px` accent strip) and butter-smooth
+//! 120 Hz animation using a persistent reusable DIB buffer (zero per-frame allocs, 0% CPU when idle).
 
 use std::collections::VecDeque;
 use std::f32::consts::PI;
@@ -17,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     BLENDFUNCTION, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW,
     DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
     DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FF_DONTCARE, FW_NORMAL, GetDC,
-    GetMonitorInfoW, HDC, HFONT, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    GetMonitorInfoW, HBITMAP, HDC, HFONT, HGDIOBJ, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
     MonitorFromPoint, OUT_TT_PRECIS, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -27,35 +25,37 @@ use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, KillTimer, MSG,
-    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer, SetWindowDisplayAffinity, SetWindowPos,
-    ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WM_APP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, MSG,
+    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_QUIT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
+// Sleeker, thinner notification card dimensions (in DIPs).
 const W: f32 = 300.0;
-const H: f32 = 90.0;
-const TOP: f32 = 105.0;
-const ACCENT_W: f32 = 5.0;
-const ICON: f32 = 48.0;
-const ICON_CX: f32 = 56.0;
-const TEXT_X: f32 = 107.0;
-const FONT_PX: f32 = 15.0;
+const H: f32 = 64.0;
+const TOP: f32 = 100.0;
+const ACCENT_W: f32 = 4.0;
+const ICON: f32 = 36.0;
+const ICON_CX: f32 = 40.0;
+const TEXT_X: f32 = 74.0;
+const FONT_PX: f32 = 14.0;
 const MAX_W: f32 = 460.0;
-const PANEL_ALPHA: f32 = 0.82;
+const PANEL_ALPHA: f32 = 0.85;
 const DIM: [u8; 3] = [0x8C, 0x8C, 0x8C];
 const ERR_RED: [u8; 3] = [0xE5, 0x48, 0x4D];
-const TEXT_COL: [u8; 3] = [0xE6, 0xE6, 0xE6];
+const TEXT_COL: [u8; 3] = [0xEC, 0xEC, 0xEC];
 
-// Balanced smooth slide-in/slide-out timing.
-const SLIDE_IN: f32 = 0.165;
-const COLLAPSE: f32 = 0.135;
-const FADE: f32 = 0.13;
-const EXPAND: f32 = 0.13;
-const SLIDE_OUT: f32 = 0.14;
+// Balanced smooth animation timings (seconds).
+const SLIDE_IN: f32 = 0.22;
+const COLLAPSE: f32 = 0.18;
+const FADE: f32 = 0.16;
+const EXPAND: f32 = 0.18;
+const SLIDE_OUT: f32 = 0.20;
+const FRAME_INTERVAL: Duration = Duration::from_millis(8); // ~125 Hz while animating
 
 static HOLD_MS: AtomicU32 = AtomicU32::new(4000);
 static HIDE_FROM_CAPTURE: AtomicBool = AtomicBool::new(false);
@@ -158,7 +158,7 @@ impl Notifier {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Look {
     bar_off: f32,
     bar_w: f32,
@@ -194,7 +194,7 @@ fn look_out(t: f32, w: f32) -> Option<Look> {
         Some(Look { bar_off: 0.0, bar_w: ACCENT_W + (w - ACCENT_W) * ease_in_out(t / EXPAND), panel: true, content: 0.0 })
     } else if t < EXPAND + SLIDE_OUT {
         let k = (t - EXPAND) / SLIDE_OUT;
-        Some(Look { bar_off: k * k, bar_w: w, panel: false, content: 0.0 })
+        Some(Look { bar_off: k * k * k, bar_w: w, panel: false, content: 0.0 })
     } else {
         None
     }
@@ -215,8 +215,8 @@ impl Card {
         let text = notice.text();
         let long = notice.is_error();
         let (w_dip, h_dip) = if long {
-            let (tw, th) = measure(&text, scale, (MAX_W - TEXT_X - 20.0) * scale);
-            ((TEXT_X + tw / scale + 20.0).clamp(W, MAX_W), (th / scale + 36.0).max(H))
+            let (tw, th) = measure(&text, scale, (MAX_W - TEXT_X - 18.0) * scale);
+            ((TEXT_X + tw / scale + 18.0).clamp(W, MAX_W), (th / scale + 28.0).max(H))
         } else {
             (W, H)
         };
@@ -235,40 +235,122 @@ impl Card {
         Self { w, h, scale, w_dip, accent: if notice.is_error() { ERR_RED } else { accent }, content }
     }
 
-    fn compose(&self, look: Look) -> Vec<u8> {
-        let mut out = vec![0u8; self.w * self.h * 4];
+    fn compose_into(&self, look: Look, out: &mut [u8]) {
         let bar_x0 = look.bar_off * self.w as f32;
         let bar_x1 = bar_x0 + look.bar_w * self.scale;
         let a_col = self.accent.map(|v| v as f32 / 255.0);
         for y in 0..self.h {
+            let row_off = y * self.w;
             for x in 0..self.w {
-                let i = y * self.w + x;
+                let i = row_off + x;
                 let mut px = if look.panel { [0.0, 0.0, 0.0, PANEL_ALPHA] } else { [0.0; 4] };
                 if look.content > 0.0 {
-                    let c = self.content[i].map(|v| v * look.content);
-                    px = [
-                        c[0] + px[0] * (1.0 - c[3]),
-                        c[1] + px[1] * (1.0 - c[3]),
-                        c[2] + px[2] * (1.0 - c[3]),
-                        c[3] + px[3] * (1.0 - c[3]),
-                    ];
+                    let s = self.content[i];
+                    let sa = s[3] * look.content;
+                    if sa > 0.0 {
+                        let inv = 1.0 - sa;
+                        px = [
+                            s[0] * look.content + px[0] * inv,
+                            s[1] * look.content + px[1] * inv,
+                            s[2] * look.content + px[2] * inv,
+                            sa + px[3] * inv,
+                        ];
+                    }
                 }
                 let fx = x as f32;
                 let cov = ((fx + 1.0).min(bar_x1) - fx.max(bar_x0)).clamp(0.0, 1.0);
                 if cov > 0.0 {
+                    let inv = 1.0 - cov;
                     px = [
-                        a_col[2] * cov + px[0] * (1.0 - cov),
-                        a_col[1] * cov + px[1] * (1.0 - cov),
-                        a_col[0] * cov + px[2] * (1.0 - cov),
-                        cov + px[3] * (1.0 - cov),
+                        a_col[2] * cov + px[0] * inv,
+                        a_col[1] * cov + px[1] * inv,
+                        a_col[0] * cov + px[2] * inv,
+                        cov + px[3] * inv,
                     ];
                 }
-                for (k, v) in px.iter().enumerate() {
-                    out[i * 4 + k] = (v * 255.0).round().clamp(0.0, 255.0) as u8;
-                }
+                let o = i * 4;
+                out[o] = (px[0] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                out[o + 1] = (px[1] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                out[o + 2] = (px[2] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+                out[o + 3] = (px[3] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             }
         }
-        out
+    }
+}
+
+/// Persistent DIB surface reused across all animation frames (zero GDI/heap churn).
+struct Surface {
+    screen: HDC,
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+}
+
+impl Surface {
+    fn new(w: i32, h: i32) -> Option<Self> {
+        unsafe {
+            let screen = GetDC(None);
+            let dc = CreateCompatibleDC(Some(screen));
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let Ok(bmp) = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(dc);
+                ReleaseDC(None, screen);
+                return None;
+            };
+            let old = SelectObject(dc, bmp.into());
+            Some(Self { screen, dc, bmp, old, bits: bits as *mut u8, w, h })
+        }
+    }
+
+    fn present(&mut self, hwnd: HWND, pos: POINT, card: &Card, look: Look) {
+        let len = (self.w * self.h * 4) as usize;
+        unsafe {
+            let slice = std::slice::from_raw_parts_mut(self.bits, len);
+            card.compose_into(look, slice);
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                hwnd,
+                Some(self.screen),
+                Some(&pos),
+                Some(&SIZE { cx: self.w, cy: self.h }),
+                Some(self.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+        }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bmp.into());
+            let _ = DeleteDC(self.dc);
+            ReleaseDC(None, self.screen);
+        }
     }
 }
 
@@ -282,6 +364,7 @@ enum Stage {
 struct Shown {
     card: Card,
     pos: POINT,
+    surface: Option<Surface>,
 }
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -315,25 +398,57 @@ fn run(rx: Receiver<(Notice, isize)>) -> windows::core::Result<()> {
         )?;
         let mut stage = Stage::Idle;
         let mut shown: Option<Shown> = None;
+        let mut last_look: Option<Look> = None;
         let mut queue: VecDeque<(Notice, isize)> = VecDeque::new();
-        let mut timer = false;
+        let mut visible = false;
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            if msg.message == WM_APP && msg.hwnd.0.is_null() {
-                queue.extend(rx.try_iter());
-                let aff = if HIDE_FROM_CAPTURE.load(Ordering::Relaxed) { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-                let _ = SetWindowDisplayAffinity(hwnd, aff);
-            } else if msg.message != WM_TIMER {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-                continue;
+
+        loop {
+            // Block at 0% CPU when completely idle; poll smoothly at ~125 Hz while animating.
+            if matches!(stage, Stage::Idle) && queue.is_empty() {
+                let r = GetMessageW(&mut msg, None, 0, 0).0;
+                if r <= 0 {
+                    break;
+                }
+                if msg.message == WM_APP && msg.hwnd.0.is_null() {
+                    queue.extend(rx.try_iter());
+                    let aff = if HIDE_FROM_CAPTURE.load(Ordering::Relaxed) {
+                        WDA_EXCLUDEFROMCAPTURE
+                    } else {
+                        WDA_NONE
+                    };
+                    let _ = SetWindowDisplayAffinity(hwnd, aff);
+                } else {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            } else {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        return Ok(());
+                    }
+                    if msg.message == WM_APP && msg.hwnd.0.is_null() {
+                        queue.extend(rx.try_iter());
+                        let aff = if HIDE_FROM_CAPTURE.load(Ordering::Relaxed) {
+                            WDA_EXCLUDEFROMCAPTURE
+                        } else {
+                            WDA_NONE
+                        };
+                        let _ = SetWindowDisplayAffinity(hwnd, aff);
+                    } else {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
             }
+
             let now = Instant::now();
             if let Some((n, mon)) = queue.front().cloned() {
                 match &stage {
                     Stage::Idle => {
                         queue.pop_front();
                         shown = Some(prepare(n, mon));
+                        last_look = None;
                         stage = Stage::In(now);
                     }
                     Stage::In(_) | Stage::Hold { .. } | Stage::Out(_) => {
@@ -347,7 +462,11 @@ fn run(rx: Receiver<(Notice, isize)>) -> windows::core::Result<()> {
                         });
                         if same {
                             queue.pop_front();
+                            let prev_surface = shown.take().and_then(|s| s.surface);
+                            let mut next = next;
+                            next.surface = prev_surface;
                             shown = Some(next);
+                            last_look = None;
                             let text_up = matches!(&stage, Stage::Hold { content_since, .. } if content_since.elapsed().as_secs_f32() >= FADE);
                             let content_since = if text_up { now - Duration::from_secs(1) } else { now };
                             stage = Stage::Hold { since: now, content_since };
@@ -357,6 +476,7 @@ fn run(rx: Receiver<(Notice, isize)>) -> windows::core::Result<()> {
                     }
                 }
             }
+
             let look: Option<Look> = match &stage {
                 Stage::Idle => None,
                 Stage::In(t0) => match shown.as_ref().and_then(|s| look_in(t0.elapsed().as_secs_f32(), s.card.w_dip)) {
@@ -371,7 +491,10 @@ fn run(rx: Receiver<(Notice, isize)>) -> windows::core::Result<()> {
                         stage = Stage::Out(now);
                         shown.as_ref().and_then(|s| look_out(0.0, s.card.w_dip))
                     } else {
-                        Some(Look { content: (content_since.elapsed().as_secs_f32() / FADE).min(1.0), ..SHOWN })
+                        Some(Look {
+                            content: (content_since.elapsed().as_secs_f32() / FADE).min(1.0),
+                            ..SHOWN
+                        })
                     }
                 }
                 Stage::Out(t0) => match shown.as_ref().and_then(|s| look_out(t0.elapsed().as_secs_f32(), s.card.w_dip)) {
@@ -382,25 +505,35 @@ fn run(rx: Receiver<(Notice, isize)>) -> windows::core::Result<()> {
                     }
                 },
             };
-            match (look, shown.as_ref()) {
+
+            match (look, shown.as_mut()) {
                 (Some(l), Some(s)) => {
-                    if !timer {
+                    if !visible {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                        SetTimer(Some(hwnd), 1, 16, None);
-                        timer = true;
+                        visible = true;
                     }
-                    present(hwnd, s, l);
+                    // Skip redundant redraws during static Hold once fully faded in.
+                    if last_look != Some(l) {
+                        if let Some(ref mut surf) = s.surface {
+                            surf.present(hwnd, s.pos, &s.card, l);
+                        }
+                        last_look = Some(l);
+                    }
+                    let sleep_ms = if matches!(stage, Stage::Hold { .. }) && last_look == Some(SHOWN) {
+                        Duration::from_millis(25)
+                    } else {
+                        FRAME_INTERVAL
+                    };
+                    std::thread::sleep(sleep_ms);
                 }
                 _ => {
-                    if timer {
-                        let _ = KillTimer(Some(hwnd), 1);
+                    if visible {
                         let _ = ShowWindow(hwnd, SW_HIDE);
-                        timer = false;
+                        visible = false;
                     }
-                    if !queue.is_empty() {
-                        let _ = PostThreadMessageW(GetCurrentThreadId(), WM_APP, WPARAM(0), LPARAM(0));
-                    }
+                    shown = None;
+                    last_look = None;
                 }
             }
         }
@@ -421,56 +554,10 @@ fn prepare(notice: Notice, monitor: isize) -> Shown {
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let scale = dx as f32 / 96.0;
         let card = Card::new(&notice, scale);
+        let surface = Surface::new(card.w as i32, card.h as i32);
         let r = info.rcMonitor;
         let pos = POINT { x: r.right - card.w as i32, y: r.top + (TOP * scale).round() as i32 };
-        Shown { card, pos }
-    }
-}
-
-fn present(hwnd: HWND, s: &Shown, look: Look) {
-    let pixels = s.card.compose(look);
-    let (w, h) = (s.card.w as i32, s.card.h as i32);
-    unsafe {
-        let screen = GetDC(None);
-        let dc = CreateCompatibleDC(Some(screen));
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        if let Ok(bmp) = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u8, pixels.len());
-            let old = SelectObject(dc, bmp.into());
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            let _ = UpdateLayeredWindow(
-                hwnd,
-                Some(screen),
-                Some(&s.pos),
-                Some(&SIZE { cx: w, cy: h }),
-                Some(dc),
-                Some(&POINT::default()),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
-            SelectObject(dc, old);
-            let _ = DeleteObject(bmp.into());
-        }
-        let _ = DeleteDC(dc);
-        ReleaseDC(None, screen);
+        Shown { card, pos, surface }
     }
 }
 
@@ -483,19 +570,19 @@ fn over(dst: &mut [f32; 4], rgb: [u8; 3], a: f32) {
 }
 
 fn draw_glyph(buf: &mut [[f32; 4]], w: usize, h: usize, scale: f32, cy: f32, rgb: [u8; 3], error: bool) {
-    const R: f32 = 15.0;
-    const STROKE: f32 = 3.2;
+    const R: f32 = 11.5;
+    const STROKE: f32 = 2.6;
     let (a_start, a_end) = (100f32.to_radians(), (360.0f32 - 4.0).to_radians());
     let tip_angle = a_end - 2.0 * PI;
     let inside = |x: f32, y: f32| -> bool {
         let r = (x * x + y * y).sqrt();
         if error {
             let ring = (r - R).abs() < STROKE / 2.0;
-            let bar = x.abs() < 1.7 && (-8.0..=2.5).contains(&y);
-            let dot = x * x + (y - 6.5).powi(2) < 2.0f32.powi(2);
+            let bar = x.abs() < 1.4 && (-6.2..=2.0).contains(&y);
+            let dot = x * x + (y - 5.0).powi(2) < 1.6f32.powi(2);
             return ring || bar || dot;
         }
-        if r < 5.2 {
+        if r < 4.1 {
             return true;
         }
         let mut ang = y.atan2(x);
@@ -506,7 +593,7 @@ fn draw_glyph(buf: &mut [[f32; 4]], w: usize, h: usize, scale: f32, cy: f32, rgb
             return true;
         }
         let (sx, sy) = (R * a_start.cos(), R * a_start.sin());
-        if (x - sx).powi(2) + (y - sy).powi(2) < 2.6f32.powi(2) {
+        if (x - sx).powi(2) + (y - sy).powi(2) < 2.1f32.powi(2) {
             return true;
         }
         let (cx0, cy0) = (R * tip_angle.cos(), R * tip_angle.sin());
@@ -515,7 +602,7 @@ fn draw_glyph(buf: &mut [[f32; 4]], w: usize, h: usize, scale: f32, cy: f32, rgb
         let (px, py) = (x - cx0, y - cy0);
         let along = px * tx + py * ty;
         let across = -px * ty + py * tx;
-        (-1.0..7.0).contains(&along) && across.abs() < 5.5 * (1.0 - (along + 1.0) / 8.0)
+        (-0.8..5.5).contains(&along) && across.abs() < 4.3 * (1.0 - (along + 0.8) / 6.3)
     };
     let (cx_px, cy_px) = (ICON_CX * scale, cy * scale);
     let half = ICON / 2.0 * scale;
@@ -605,7 +692,7 @@ fn draw_text(buf: &mut [[f32; 4]], w: usize, h: usize, scale: f32, text: &str, w
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     with_dib(w, h, scale, |dc, px| {
         let left = (TEXT_X * scale) as i32;
-        let right = w as i32 - (16.0 * scale) as i32;
+        let right = w as i32 - (14.0 * scale) as i32;
         unsafe {
             if wrap {
                 let (_, th) = measure(text, scale, (right - left) as f32);
