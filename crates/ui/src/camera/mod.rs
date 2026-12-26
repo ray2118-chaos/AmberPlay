@@ -6,10 +6,11 @@
 
 mod pixels;
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use amberplay_core::config::CameraCorner;
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -38,9 +39,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{GUID, w};
 
 use crate::notifications::{Notice, Notifier};
-use pixels::{PixelFormat, blit_scaled_rounded};
+use pixels::{PixelFormat, blit_scaled_bordered};
 
 const PIP_MARGIN: i32 = 18;
+const PIP_BORDER_PX: u32 = 2;
 const MIN_PIP_W: u32 = 120;
 const MAX_PIP_W: u32 = 520;
 
@@ -49,7 +51,27 @@ struct Inner {
     active: AtomicBool,
     hide_from_capture: AtomicBool,
     target_width: AtomicU32,
+    corner: AtomicU8,
+    accent_rgb: Mutex<[u8; 3]>,
     thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+fn corner_to_u8(c: CameraCorner) -> u8 {
+    match c {
+        CameraCorner::TopLeft => 0,
+        CameraCorner::TopRight => 1,
+        CameraCorner::BottomLeft => 2,
+        CameraCorner::BottomRight => 3,
+    }
+}
+
+fn corner_from_u8(v: u8) -> CameraCorner {
+    match v {
+        0 => CameraCorner::TopLeft,
+        1 => CameraCorner::TopRight,
+        3 => CameraCorner::BottomRight,
+        _ => CameraCorner::BottomLeft,
+    }
 }
 
 /// Thread-safe handle controlling the optional floating webcam PiP preview window.
@@ -59,14 +81,16 @@ pub struct Camera {
 }
 
 impl Camera {
-    /// Creates an inactive camera controller initialized with the saved PiP width in pixels.
-    pub fn new(initial_width_px: u32) -> Self {
+    /// Creates an inactive camera controller initialized with saved PiP size, corner, and border color.
+    pub fn new(initial_width_px: u32, corner: CameraCorner, accent_rgb: [u8; 3]) -> Self {
         Self {
             inner: Arc::new(Inner {
                 stop: AtomicBool::new(true),
                 active: AtomicBool::new(false),
                 hide_from_capture: AtomicBool::new(false),
                 target_width: AtomicU32::new(initial_width_px.clamp(MIN_PIP_W, MAX_PIP_W)),
+                corner: AtomicU8::new(corner_to_u8(corner)),
+                accent_rgb: Mutex::new(accent_rgb),
                 thread: Mutex::new(None),
             }),
         }
@@ -87,6 +111,16 @@ impl Camera {
         self.inner
             .target_width
             .store(width_px.clamp(MIN_PIP_W, MAX_PIP_W), Ordering::Relaxed);
+    }
+
+    /// Moves the live PiP preview window to one of the four screen corners.
+    pub fn set_corner(&self, corner: CameraCorner) {
+        self.inner.corner.store(corner_to_u8(corner), Ordering::Relaxed);
+    }
+
+    /// Updates the sharp border color around the PiP preview to match the active theme accent.
+    pub fn set_accent(&self, rgb: [u8; 3]) {
+        *self.inner.accent_rgb.lock() = rgb;
     }
 
     /// Starts or stops the webcam thread; reports failures and state transitions via `notifier`.
@@ -144,9 +178,9 @@ fn pip_height_for(width: i32) -> i32 {
     ((width * 9) / 16).max(68)
 }
 
-/// Returns the bottom-left anchor position of the PiP window on the primary monitor's work area.
-fn pip_origin(h: i32) -> (i32, i32) {
-    unsafe {
+/// Returns the PiP top-left anchor position on the primary monitor's work area for `corner`.
+fn pip_origin(w: i32, h: i32, corner: CameraCorner) -> (i32, i32) {
+    let (left, top, right, bottom) = unsafe {
         let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -154,10 +188,17 @@ fn pip_origin(h: i32) -> (i32, i32) {
         };
         if GetMonitorInfoW(mon, &mut info).as_bool() {
             let r = info.rcWork;
-            return (r.left + PIP_MARGIN, r.bottom - h - PIP_MARGIN);
+            (r.left, r.top, r.right, r.bottom)
+        } else {
+            (0, 0, 1920, 1032)
         }
+    };
+    match corner {
+        CameraCorner::TopLeft => (left + PIP_MARGIN, top + PIP_MARGIN),
+        CameraCorner::TopRight => (right - w - PIP_MARGIN, top + PIP_MARGIN),
+        CameraCorner::BottomLeft => (left + PIP_MARGIN, bottom - h - PIP_MARGIN),
+        CameraCorner::BottomRight => (right - w - PIP_MARGIN, bottom - h - PIP_MARGIN),
     }
-    (PIP_MARGIN, 1080 - h - PIP_MARGIN - 48)
 }
 
 /// Computes a safe fallback byte stride when a camera driver omits `MF_MT_DEFAULT_STRIDE`.
@@ -433,7 +474,8 @@ fn run_camera(inner: Arc<Inner>, notifier: Notifier) {
 
         let init_w = inner.target_width.load(Ordering::Relaxed) as i32;
         let init_h = pip_height_for(init_w);
-        let (mut px, mut py) = pip_origin(init_h);
+        let mut cur_corner = corner_from_u8(inner.corner.load(Ordering::Relaxed));
+        let (mut px, mut py) = pip_origin(init_w, init_h, cur_corner);
 
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let cls = w!("AmberPlayCameraPip");
@@ -495,16 +537,23 @@ fn run_camera(inner: Arc<Inner>, notifier: Notifier) {
                 last_hide = Some(hide);
             }
 
-            // Recreate the DIB cleanly when the user drags the Camera size slider.
+            // Recreate the DIB when the Camera size slider changes and re-anchor on corner change.
             let want_w = inner.target_width.load(Ordering::Relaxed) as i32;
+            let want_corner = corner_from_u8(inner.corner.load(Ordering::Relaxed));
             if want_w != surface.w {
                 let want_h = pip_height_for(want_w);
                 if let Some(next_surface) = PipSurface::new(want_w, want_h) {
                     surface = next_surface;
-                    let (nx, ny) = pip_origin(want_h);
+                    let (nx, ny) = pip_origin(want_w, want_h, want_corner);
                     px = nx;
                     py = ny;
+                    cur_corner = want_corner;
                 }
+            } else if want_corner != cur_corner {
+                let (nx, ny) = pip_origin(surface.w, surface.h, want_corner);
+                px = nx;
+                py = ny;
+                cur_corner = want_corner;
             }
 
             let mut idx = 0u32;
@@ -540,7 +589,8 @@ fn run_camera(inner: Arc<Inner>, notifier: Notifier) {
                             surface.bits,
                             (surface.w * surface.h * 4) as usize,
                         );
-                        blit_scaled_rounded(
+                        let border_rgb = *inner.accent_rgb.lock();
+                        blit_scaled_bordered(
                             src,
                             cam.format,
                             cam.width,
@@ -549,6 +599,8 @@ fn run_camera(inner: Arc<Inner>, notifier: Notifier) {
                             dst,
                             surface.w as u32,
                             surface.h as u32,
+                            border_rgb,
+                            PIP_BORDER_PX,
                         );
                         surface.present(hwnd, px, py);
                     }

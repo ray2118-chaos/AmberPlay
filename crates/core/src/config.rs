@@ -131,6 +131,22 @@ impl Default for ImageFormat {
     }
 }
 
+/// Screen corner where the floating webcam PiP preview is anchored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Default for CameraCorner {
+    fn default() -> Self {
+        CameraCorner::BottomLeft
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioSourceKind {
@@ -429,6 +445,8 @@ pub struct GeneralConfig {
     pub hud_size_px: f32,
     /// Floating webcam PiP preview width in pixels (16:9 height derived automatically).
     pub camera_size_px: f32,
+    /// Corner where the floating webcam PiP preview is anchored.
+    pub camera_corner: CameraCorner,
     /// `false` = vertical column, `true` = horizontal row.
     pub hud_horizontal: bool,
     pub hud_show_record: bool,
@@ -459,6 +477,7 @@ impl Default for GeneralConfig {
             hud_y: 0.02,
             hud_size_px: 20.0,
             camera_size_px: 256.0,
+            camera_corner: CameraCorner::BottomLeft,
             hud_horizontal: false,
             hud_show_record: true,
             hud_show_replay: true,

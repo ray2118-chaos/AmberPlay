@@ -106,6 +106,7 @@ impl Overlay {
                         _ => rgb[2] = v,
                     }
                     c.general.accent_color = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                    self.camera.set_accent(rgb);
                     self.theme_custom = true;
                 }
                 _ => return,

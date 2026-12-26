@@ -1,4 +1,4 @@
-//! Pure-Rust webcam pixel conversion and rounded-corner scaling for the floating PiP window.
+//! Pure-Rust webcam pixel conversion and sharp bordered scaling for the floating PiP window.
 //!
 //! Keeps color decoding (`RGB32`, `NV12`, `YUY2`) isolated from Media Foundation and Win32 code
 //! so it is easy to inspect, test, and extend with new camera formats.
@@ -67,8 +67,10 @@ fn sample_bgr(src: &[u8], fmt: PixelFormat, sh: u32, stride: i32, sx: u32, sy: u
     }
 }
 
-/// Scales and horizontally mirrors a webcam frame into a premultiplied BGRA rounded-corner buffer.
-pub fn blit_scaled_rounded(
+/// Scales and horizontally mirrors a webcam frame into a sharp-cornered BGRA buffer with a solid
+/// `border_px` theme-accent border (`border_rgb` = `[r, g, b]`).
+#[allow(clippy::too_many_arguments)]
+pub fn blit_scaled_bordered(
     src: &[u8],
     fmt: PixelFormat,
     sw: u32,
@@ -77,46 +79,32 @@ pub fn blit_scaled_rounded(
     dst: &mut [u8],
     dw: u32,
     dh: u32,
+    border_rgb: [u8; 3],
+    border_px: u32,
 ) {
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
         return;
     }
-    let radius = (dw as f32 * 0.04).clamp(6.0, 14.0);
-    let fw = dw as f32;
-    let fh = dh as f32;
+    let border_bgr = [border_rgb[2], border_rgb[1], border_rgb[0]];
     for dy in 0..dh {
+        let on_y_edge = dy < border_px || dy + border_px >= dh;
         let sy = (dy as u64 * sh as u64 / dh as u64) as u32;
         for dx in 0..dw {
+            let di = ((dy * dw + dx) * 4) as usize;
+            if on_y_edge || dx < border_px || dx + border_px >= dw {
+                dst[di] = border_bgr[0];
+                dst[di + 1] = border_bgr[1];
+                dst[di + 2] = border_bgr[2];
+                dst[di + 3] = 255;
+                continue;
+            }
             // Mirror horizontally so the preview feels natural like a selfie camera.
             let sx = sw - 1 - (dx as u64 * sw as u64 / dw as u64) as u32;
             let bgr = sample_bgr(src, fmt, sh, stride, sx, sy);
-
-            // Compute anti-aliased rounded-rect coverage.
-            let px = dx as f32 + 0.5;
-            let py = dy as f32 + 0.5;
-            let cx = if px < radius {
-                radius
-            } else if px > fw - radius {
-                fw - radius
-            } else {
-                px
-            };
-            let cy = if py < radius {
-                radius
-            } else if py > fh - radius {
-                fh - radius
-            } else {
-                py
-            };
-            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - radius;
-            let cov = (0.5 - dist).clamp(0.0, 1.0);
-            let a = (cov * 255.0).round() as u32;
-
-            let di = ((dy * dw + dx) * 4) as usize;
-            dst[di] = ((bgr[0] as u32 * a + 127) / 255) as u8;
-            dst[di + 1] = ((bgr[1] as u32 * a + 127) / 255) as u8;
-            dst[di + 2] = ((bgr[2] as u32 * a + 127) / 255) as u8;
-            dst[di + 3] = a as u8;
+            dst[di] = bgr[0];
+            dst[di + 1] = bgr[1];
+            dst[di + 2] = bgr[2];
+            dst[di + 3] = 255;
         }
     }
 }

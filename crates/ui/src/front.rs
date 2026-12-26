@@ -653,12 +653,19 @@ impl Overlay {
             }
             "cam_on" | "cam_off" => {
                 let on = id == "cam_on";
-                let (hide, cam_w) = {
+                let (hide, cam_w, cam_corner, cam_accent) = {
                     let c = self.cfg.read();
-                    (c.general.hide_ui_from_capture, c.general.camera_size_px.round() as u32)
+                    (
+                        c.general.hide_ui_from_capture,
+                        c.general.camera_size_px.round() as u32,
+                        c.general.camera_corner,
+                        theme::parse_hex_rgb(&c.general.accent_color),
+                    )
                 };
                 self.camera.set_capture_hidden(hide);
                 self.camera.set_size(cam_w);
+                self.camera.set_corner(cam_corner);
+                self.camera.set_accent(cam_accent);
                 self.camera.set_on(on, self.notifier.clone());
                 self.sync_hud();
             }

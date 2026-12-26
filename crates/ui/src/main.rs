@@ -395,12 +395,15 @@ fn main() {
 
     let cfg = Arc::new(RwLock::new(Config::load()));
     let init_accent = theme::parse_hex_rgb(&cfg.read().general.accent_color);
-    let init_cam_w = cfg.read().general.camera_size_px.round() as u32;
+    let (init_cam_w, init_cam_corner) = {
+        let g = &cfg.read().general;
+        (g.camera_size_px.round() as u32, g.camera_corner)
+    };
     notifications::set_capture_hidden(cfg.read().general.hide_ui_from_capture);
     notifications::set_speed(&cfg.read().general.notification_speed);
     notifications::set_accent(init_accent);
     let notifier = notifications::Notifier::spawn();
-    let camera_handle = Arc::new(camera::Camera::new(init_cam_w));
+    let camera_handle = Arc::new(camera::Camera::new(init_cam_w, init_cam_corner, init_accent));
     camera_handle.set_capture_hidden(cfg.read().general.hide_ui_from_capture);
     let engine = Rc::new(RefCell::new(Some(Engine::spawn(cfg.read().clone()))));
     let initial_st = engine.borrow().as_ref().map(|e| e.status()).unwrap_or_default();
@@ -615,9 +618,11 @@ fn main() {
                             let eng = engine.borrow();
                             if let Some(ref e) = *eng {
                                 let c = cfg.read();
+                                let accent_rgb = theme::parse_hex_rgb(&c.general.accent_color);
                                 notifications::set_capture_hidden(c.general.hide_ui_from_capture);
                                 notifications::set_speed(&c.general.notification_speed);
-                                notifications::set_accent(theme::parse_hex_rgb(&c.general.accent_color));
+                                notifications::set_accent(accent_rgb);
+                                camera_handle.set_accent(accent_rgb);
                                 while let Ok(ev) = e.events.try_recv() {
                                     if c.general.show_notifications {
                                         if let Some(notice) = notice_from_event(ev, &c) {

@@ -163,6 +163,8 @@ impl Overlay {
         if hk_changed && self.editing_hotkey.is_none() {
             self.hotkeys.apply(&snapshot.shortcuts, self.visible);
         }
+        self.camera.set_corner(snapshot.general.camera_corner);
+        self.camera.set_accent(theme::parse_hex_rgb(&snapshot.general.accent_color));
         self.hud.sync(HudState::from_cfg_status(&snapshot, &self.st, self.camera.is_on()));
         self.send(EngineCommand::UpdateConfig(Box::new(snapshot)));
         cx.notify();

@@ -1,6 +1,7 @@
 //! HUD layout submenu: draggable X/Y/Size sliders, Vertical/Horizontal alignment,
 //! individual indicator toggles, and a live monitor preview with real icon badges.
 
+use amberplay_core::config::CameraCorner;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -61,20 +62,29 @@ impl Overlay {
         let pos_x = (inner_w - group_w).max(0.0) * gen.hud_x.clamp(0.0, 1.0);
         let pos_y = (inner_h - group_h).max(0.0) * gen.hud_y.clamp(0.0, 1.0);
 
-        // Camera PiP preview footprint anchored bottom-left (scaled relative to 1920px desktop).
+        // Camera PiP preview footprint with sharp corners and theme-accent border.
         let cam_preview_w = (gen.camera_size_px / 1920.0 * inner_w).clamp(16.0, inner_w * 0.45);
         let cam_preview_h = cam_preview_w * 9.0 / 16.0;
         let cam_margin = 4.0f32;
         let cam_preview = div()
             .absolute()
-            .left(g.l(cam_margin))
-            .bottom(g.l(cam_margin))
+            .when(matches!(gen.camera_corner, CameraCorner::TopLeft | CameraCorner::BottomLeft), |d| {
+                d.left(g.l(cam_margin))
+            })
+            .when(matches!(gen.camera_corner, CameraCorner::TopRight | CameraCorner::BottomRight), |d| {
+                d.right(g.l(cam_margin))
+            })
+            .when(matches!(gen.camera_corner, CameraCorner::TopLeft | CameraCorner::TopRight), |d| {
+                d.top(g.l(cam_margin))
+            })
+            .when(matches!(gen.camera_corner, CameraCorner::BottomLeft | CameraCorner::BottomRight), |d| {
+                d.bottom(g.l(cam_margin))
+            })
             .w(g.l(cam_preview_w))
             .h(g.l(cam_preview_h))
-            .rounded(g.l(3.0))
             .bg(rgba8(8, 10, 14, 210))
-            .border(px(1.0))
-            .border_color(if cam_on { ui.c.tint } else { rgba8(95, 102, 112, 220) })
+            .border(px(2.0))
+            .border_color(ui.c.tint)
             .flex()
             .items_center()
             .justify_center()
@@ -213,6 +223,56 @@ impl Overlay {
                             )
                             .child(div().w(g.l(18.0)).h(g.l(18.0)).bg(rgba8(14, 16, 20, 255)))
                             .child(div().w(g.l(88.0)).h(g.l(6.0)).bg(rgba8(14, 16, 20, 255))),
+                    ),
+            )
+            // Camera corner selector (any of the 4 screen corners).
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.field_label(g, "Camera corner:"))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .gap(g.l(6.0))
+                            .child(self.seg_btn(
+                                g,
+                                ui,
+                                ElementId::Name("cam-tl".into()),
+                                "Top-Left",
+                                gen.camera_corner == CameraCorner::TopLeft,
+                                |this, cx| this.edit(cx, |c| c.general.camera_corner = CameraCorner::TopLeft),
+                                cx,
+                            ))
+                            .child(self.seg_btn(
+                                g,
+                                ui,
+                                ElementId::Name("cam-tr".into()),
+                                "Top-Right",
+                                gen.camera_corner == CameraCorner::TopRight,
+                                |this, cx| this.edit(cx, |c| c.general.camera_corner = CameraCorner::TopRight),
+                                cx,
+                            ))
+                            .child(self.seg_btn(
+                                g,
+                                ui,
+                                ElementId::Name("cam-bl".into()),
+                                "Bottom-Left",
+                                gen.camera_corner == CameraCorner::BottomLeft,
+                                |this, cx| this.edit(cx, |c| c.general.camera_corner = CameraCorner::BottomLeft),
+                                cx,
+                            ))
+                            .child(self.seg_btn(
+                                g,
+                                ui,
+                                ElementId::Name("cam-br".into()),
+                                "Bottom-Right",
+                                gen.camera_corner == CameraCorner::BottomRight,
+                                |this, cx| this.edit(cx, |c| c.general.camera_corner = CameraCorner::BottomRight),
+                                cx,
+                            )),
                     ),
             )
             // Alignment selector (Vertical / Horizontal).

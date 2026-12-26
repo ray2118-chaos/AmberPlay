@@ -35,13 +35,13 @@ const HOVER_TIMER_ID: usize = 1;
 
 use crate::tray::TrayAction;
 
-// Menu geometry in DIPs.
-const MENU_W: f32 = 220.0;
+// Menu geometry in DIPs (compact fit for "Show Overlay  Alt+Z" and "Quit AmberPlay").
+const MENU_W: f32 = 168.0;
 const TOP_BAR_H: f32 = 3.0;
-const PAD_V: f32 = 6.0;
-const ROW_H: f32 = 34.0;
-const SEP_H: f32 = 9.0;
-const PAD_H: f32 = 14.0;
+const PAD_V: f32 = 5.0;
+const ROW_H: f32 = 30.0;
+const SEP_H: f32 = 7.0;
+const PAD_H: f32 = 12.0;
 const FONT_PX: f32 = 13.0;
 
 // Dark palette matching the main overlay and settings panel.
