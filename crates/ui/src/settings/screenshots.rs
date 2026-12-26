@@ -51,6 +51,15 @@ impl Overlay {
             .child(self.toggle_row(g, ui, "im-clip", "Copy to clipboard", im.copy_to_clipboard, |this, cx| this.edit(cx, |c| c.image.copy_to_clipboard = !c.image.copy_to_clipboard), cx))
             .child(self.toggle_row(g, ui, "im-disk", "Save to disk", im.save_to_disk, |this, cx| this.edit(cx, |c| c.image.save_to_disk = !c.image.save_to_disk), cx))
             .child(self.toggle_row(g, ui, "im-sub", "Game subfolders", im.game_subfolders, |this, cx| this.edit(cx, |c| c.image.game_subfolders = !c.image.game_subfolders), cx))
-            .child(self.path_row(g, ui, "im-dir", "Screenshots:", &im.screenshots_dir, cx))
+            .child(self.path_pick_row(
+                g,
+                ui,
+                "im-dir",
+                "Screenshots:",
+                "Select Screenshots Folder",
+                &im.screenshots_dir,
+                |c, p| c.image.screenshots_dir = p,
+                cx,
+            ))
     }
 }

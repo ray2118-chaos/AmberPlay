@@ -216,7 +216,7 @@ fn process_loopback_client(pid: u32) -> Result<IAudioClient> {
     }
 }
 
-fn open_client(cfg: &AudioTrackConfig, event_handle: HANDLE) -> Result<(IAudioClient, bool)> {
+fn open_client(cfg: &AudioTrackConfig, event_handle: HANDLE) -> Result<(IAudioClient, bool, bool)> {
     unsafe {
         let (client, loopback): (IAudioClient, bool) = match cfg.source {
             AudioSourceKind::App => {
@@ -232,15 +232,57 @@ fn open_client(cfg: &AudioTrackConfig, event_handle: HANDLE) -> Result<(IAudioCl
                 (dev.Activate(CLSCTX_ALL, None)?, cfg.source == AudioSourceKind::DefaultOutput)
             }
         };
-        let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+        let base_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
             | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
-            | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-        if loopback {
-            flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+            | if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
+        let event_flags = base_flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+        // Some Windows 10 render/Bluetooth/USB loopback drivers reject EVENTCALLBACK with
+        // E_INVALIDARG. Try event-driven first, then fall back cleanly to polled loopback.
+        let (use_events, init_res) = match client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            event_flags,
+            2_000_000,
+            0,
+            &wave_format(),
+            None,
+        ) {
+            Ok(()) => (true, Ok(())),
+            Err(_) if loopback => {
+                // Re-activate client cleanly before fallback Initialize.
+                let client2: IAudioClient = match cfg.source {
+                    AudioSourceKind::App => {
+                        let pid = resolve_app_pid(&cfg.app_target).ok_or_else(|| {
+                            windows::core::Error::new(HRESULT(-1), format!("app '{}' not running", cfg.app_target))
+                        })?;
+                        process_loopback_client(pid)?
+                    }
+                    AudioSourceKind::DefaultOutput => {
+                        let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                        let dev = e.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                        dev.Activate(CLSCTX_ALL, None)?
+                    }
+                    AudioSourceKind::DefaultInput => unreachable!(),
+                };
+                let r = client2.Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    base_flags,
+                    2_000_000,
+                    0,
+                    &wave_format(),
+                    None,
+                );
+                if r.is_ok() {
+                    return Ok((client2, loopback, false));
+                }
+                (false, r)
+            }
+            Err(e) => (false, Err(e)),
+        };
+        init_res?;
+        if use_events {
+            client.SetEventHandle(event_handle)?;
         }
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &wave_format(), None)?;
-        client.SetEventHandle(event_handle)?;
-        Ok((client, loopback))
+        Ok((client, loopback, use_events))
     }
 }
 
@@ -422,7 +464,7 @@ impl AudioCapture {
 
                 while !stop2.load(Ordering::Relaxed) {
                     // Attempt to open / dynamically re-attach (e.g., if target app launches later).
-                    let (client, _loopback) = match open_client(&cfg, data_ev) {
+                    let (client, _loopback, use_events) = match open_client(&cfg, data_ev) {
                         Ok(c) => c,
                         Err(_) => {
                             // Keep silence flowing so track timestamps remain continuous while waiting.
@@ -445,9 +487,13 @@ impl AudioCapture {
                         continue;
                     }
 
-                    // Event-driven capture loop (no busy 10 ms sleep polling).
+                    // Event-driven capture loop (falls back to 10 ms wait when driver rejects EVENTCALLBACK).
                     while !stop2.load(Ordering::Relaxed) {
-                        let wait = unsafe { WaitForMultipleObjects(&[stop_ev, data_ev], false, 50) };
+                        let wait = if use_events {
+                            unsafe { WaitForMultipleObjects(&[stop_ev, data_ev], false, 50) }
+                        } else {
+                            unsafe { WaitForMultipleObjects(&[stop_ev], false, 10) }
+                        };
                         if wait == WAIT_OBJECT_0 {
                             break;
                         }

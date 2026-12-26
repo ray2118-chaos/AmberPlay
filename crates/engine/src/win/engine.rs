@@ -218,7 +218,7 @@ struct LivePipeline {
     pacer: Option<JoinHandle<()>>,
     mf_encoder: Option<JoinHandle<windows::core::Result<()>>>,
     audio_caps: Vec<AudioCapture>,
-    audio_ctls: Vec<TrackControl>,
+    audio_ctls: Vec<(usize, TrackControl)>,
     encoder_name: String,
     size: (u32, u32),
     codec: VideoCodec,
@@ -519,13 +519,15 @@ fn start_pipeline(
     let mut audio_caps = Vec::new();
     let mut audio_ctls = Vec::new();
     let mut audio_specs = Vec::new();
-    for (idx, mut tcfg) in cfg.audio.tracks.iter().take(6).cloned().enumerate() {
+    for (cfg_idx, mut tcfg) in cfg.audio.tracks.iter().take(6).cloned().enumerate() {
         if cfg.audio.mic_muted && tcfg.source == amberplay_core::config::AudioSourceKind::DefaultInput {
             tcfg.muted = true;
         }
         let (atx, arx) = mpsc::channel::<AacFrame>();
         if let Ok(cap) = AudioCapture::start(tcfg.clone(), atx) {
-            audio_ctls.push(cap.control.clone());
+            // Use the actual compacted MP4 track index so a failed track never shifts indices.
+            let stream_idx = audio_specs.len();
+            audio_ctls.push((cfg_idx, cap.control.clone()));
             audio_caps.push(cap);
             audio_specs.push(TrackSpec {
                 kind: TrackKind::Audio {
@@ -540,10 +542,10 @@ fn start_pipeline(
             });
             let fwd = int_tx.clone();
             std::thread::Builder::new()
-                .name(format!("aud-fwd-{idx}"))
+                .name(format!("aud-fwd-{stream_idx}"))
                 .spawn(move || {
                     while let Ok(f) = arx.recv() {
-                        if fwd.send(InternalMsg::Audio(idx, f)).is_err() {
+                        if fwd.send(InternalMsg::Audio(stream_idx, f)).is_err() {
                             break;
                         }
                     }
@@ -676,9 +678,9 @@ fn run_engine(
                     cfg.audio.mic_muted = muted;
                     status.lock().mic_muted = muted;
                     if let Some(p) = &pipeline {
-                        for (i, t) in cfg.audio.tracks.iter().enumerate() {
-                            if t.source == amberplay_core::config::AudioSourceKind::DefaultInput {
-                                if let Some(c) = p.audio_ctls.get(i) {
+                        for (cfg_idx, c) in &p.audio_ctls {
+                            if let Some(t) = cfg.audio.tracks.get(*cfg_idx) {
+                                if t.source == amberplay_core::config::AudioSourceKind::DefaultInput {
                                     c.set_muted(muted);
                                 }
                             }
@@ -690,8 +692,10 @@ fn run_engine(
                         t.volume = volume.clamp(0.0, 4.0);
                     }
                     if let Some(p) = &pipeline {
-                        if let Some(c) = p.audio_ctls.get(track_index) {
-                            c.set_volume(volume);
+                        for (cfg_idx, c) in &p.audio_ctls {
+                            if *cfg_idx == track_index {
+                                c.set_volume(volume);
+                            }
                         }
                     }
                 }

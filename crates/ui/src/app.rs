@@ -152,6 +152,28 @@ impl Overlay {
         self.hud.sync(HudState::from_cfg_status(&self.cfg.read(), &self.st));
     }
 
+    pub fn pick_folder(
+        &mut self,
+        title: &'static str,
+        initial: std::path::PathBuf,
+        apply: impl FnOnce(&mut Config, std::path::PathBuf) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = self.hwnd;
+        let task = cx
+            .background_executor()
+            .spawn(async move { crate::folder_picker::pick_folder_blocking(owner, Some(&initial), title) });
+        cx.spawn(async move |this, cx| {
+            let Some(picked) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.edit(cx, |c| apply(c, picked));
+            });
+        })
+        .detach();
+    }
+
     pub fn commit_config(&mut self) {
         let snapshot = {
             let mut c = self.cfg.write();

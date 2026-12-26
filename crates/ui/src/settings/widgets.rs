@@ -96,6 +96,46 @@ impl Overlay {
         cx: &mut Context<Self>,
     ) -> Div {
         let p_open = path.to_path_buf();
+        self.path_row_inner(g, ui, id, label, path, move |_, _| open_dir(&p_open), cx)
+    }
+
+    pub(super) fn path_pick_row(
+        &self,
+        g: Geo,
+        ui: Ui,
+        id: &'static str,
+        label: &'static str,
+        title: &'static str,
+        path: &Path,
+        apply: impl Fn(&mut amberplay_core::config::Config, std::path::PathBuf) + Send + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let init = path.to_path_buf();
+        self.path_row_inner(
+            g,
+            ui,
+            id,
+            label,
+            path,
+            move |this, cx| {
+                let apply_c = apply.clone();
+                this.pick_folder(title, init.clone(), move |c, p| apply_c(c, p), cx);
+            },
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn path_row_inner(
+        &self,
+        g: Geo,
+        ui: Ui,
+        id: &'static str,
+        label: &'static str,
+        path: &Path,
+        on_click: impl Fn(&mut Overlay, &mut Context<Overlay>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let accent = ui.c.tint;
         div()
             .w_full()
@@ -139,7 +179,7 @@ impl Overlay {
                             .text_size(g.font(15.0))
                             .text_color(theme::white())
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |_, _, _, _| open_dir(&p_open)))
+                            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
                             .child("..."),
                     ),
             )

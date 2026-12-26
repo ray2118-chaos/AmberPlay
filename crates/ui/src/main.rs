@@ -5,6 +5,7 @@
 
 mod app;
 mod assets;
+mod folder_picker;
 mod front;
 mod hotkeys;
 mod hud;
