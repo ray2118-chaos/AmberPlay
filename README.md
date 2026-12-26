@@ -24,3 +24,4 @@ Output: `target\release\amberplay.exe`
 ## License
 
 GPL-3.0-only — see [LICENSE](LICENSE).
+
