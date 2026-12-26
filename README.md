@@ -1,6 +1,6 @@
 # AmberPlay
 
-A lightweight native Windows screen recorder, instant replay, and screenshot overlay written in Rust. Features DXGI / WGC auto-switching capture, NVENC hardware encoding, crash-safe MP4 recordings, up to 6 audio tracks with Push-to-Talk, a click-through HUD, webcam PiP, and a dark theme-accented overlay.
+A lightweight shadowplay/gpu screen recorder alternative for Windows 10/11
 
 ## Build on Windows
 
