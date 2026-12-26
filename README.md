@@ -11,10 +11,6 @@ cargo test -p amberplay-core
 cargo build --release --bin amberplay
 ```
 
-Output: `target\release\amberplay.exe`
-
-*(Pushing a version tag like `v1.0.0` or running the **Release AmberPlay** workflow manually in the **Actions** tab builds both `amberplay.exe` and the Inno Setup installer automatically.)*
-
 ## Credits
 
 - **GPU Screen Recorder** (`dec05eba`) — UI/UX design inspiration and reference icons
