@@ -31,11 +31,11 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GWL_EXSTYLE, GWLP_WNDPROC, GetForegroundWindow, GetWindowLongPtrW,
-    HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-    ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WNDPROC,
-    WS_EX_NOACTIVATE,
+    CallWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetForegroundWindow, GetWindowLongPtrW,
+    HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WNDPROC,
+    WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
 };
 
 pub enum UiMsg {
@@ -101,6 +101,11 @@ unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
     if msg == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE as isize);
     }
+    // Guarantee zero non-client border even when DWM recomputes frame bounds
+    // (e.g., when toggling WDA_EXCLUDEFROMCAPTURE on Windows 10).
+    if msg == WM_NCCALCSIZE && wp.0 != 0 {
+        return LRESULT(0);
+    }
     unsafe {
         let prev: WNDPROC = std::mem::transmute(GPUI_WNDPROC.load(std::sync::atomic::Ordering::Relaxed));
         CallWindowProcW(prev, hwnd, msg, wp, lp)
@@ -113,6 +118,8 @@ pub fn prepare_overlay_window(hwnd: isize) {
     }
     let h = HWND(hwnd as _);
     unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, (style & WS_VISIBLE.0 as isize) | WS_POPUP.0 as isize);
         SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize);
         let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, overlay_wndproc as *const () as isize);
         GPUI_WNDPROC.store(prev, std::sync::atomic::Ordering::Relaxed);
@@ -220,29 +227,16 @@ pub fn cover_monitor(hwnd: isize, x: i32, y: i32, w: i32, h: i32, take_focus: bo
         return;
     }
     std::thread::spawn(move || unsafe {
-        use windows::Win32::Foundation::{POINT, RECT};
-        use windows::Win32::Graphics::Gdi::ClientToScreen;
-        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
         let h_ = HWND(hwnd as _);
-        let (mut wr, mut cr, mut origin) = (RECT::default(), RECT::default(), POINT::default());
-        let (mut l, mut t, mut r, mut b) = (0, 0, 0, 0);
-        if GetWindowRect(h_, &mut wr).is_ok()
-            && GetClientRect(h_, &mut cr).is_ok()
-            && ClientToScreen(h_, &mut origin).as_bool()
-        {
-            l = origin.x - wr.left;
-            t = origin.y - wr.top;
-            r = (wr.right - wr.left) - l - cr.right;
-            b = (wr.bottom - wr.top) - t - cr.bottom;
-        }
+        // Window is strict borderless WS_POPUP with WM_NCCALCSIZE = 0, so client rect == window rect.
         let _ = SetWindowPos(
             h_,
             Some(HWND_TOPMOST),
-            x - l,
-            y - t,
-            w + l + r,
-            h + t + b,
-            SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE,
+            x,
+            y,
+            w,
+            h,
+            SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE,
         );
         if take_focus {
             use windows::Win32::UI::WindowsAndMessaging::{ClipCursor, IsWindowVisible};

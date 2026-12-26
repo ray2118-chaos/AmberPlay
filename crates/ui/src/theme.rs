@@ -22,10 +22,6 @@ pub fn rgba8(r: u8, g: u8, b: u8, a: u8) -> Rgba {
     Rgba { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: a as f32 / 255.0 }
 }
 
-pub fn amberplay_red() -> Rgba {
-    rgba8(229, 57, 53, 255)
-}
-
 pub fn parse_hex_rgb(hex: &str) -> [u8; 3] {
     let s = hex.trim().trim_start_matches('#');
     if s.len() == 6 {
